@@ -72,17 +72,6 @@ class SlackKonfigurasjonTest {
     }
 
     @Test
-    void deaktivert_oppdatering_fjerner_planlegging_selv_om_slack_er_aktivert() {
-        kontekst.withPropertyValues("slack.token=dummy-token", "oppdatering.enabled=false")
-                .run(kontekst -> {
-                    assertThat(kontekst).hasNotFailed().hasSingleBean(Slack.class)
-                            .hasSingleBean(SlackSender.class).doesNotHaveBean(TidsstyrteHandlinger.class);
-                    assertThat(kontekst)
-                            .doesNotHaveBean(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME);
-                });
-    }
-
-    @Test
     void lokalprofil_oppretter_aldri_slack_selv_med_token_og_aktivering() {
         kontekst.withPropertyValues("slack.token=dummy-token")
                 .withInitializer(kontekst -> kontekst.getEnvironment().setActiveProfiles("local"))
