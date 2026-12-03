@@ -43,7 +43,7 @@ public class TidsstyrteHandlinger {
         } catch (final IOException | ExecutionException | TimeoutException | CancellationException e) {
             final Throwable feil = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
             log.error("Daglig dataoppdatering feilet: {}. Ingen nye Slack-varsler opprettes",
-                    feil.getClass().getSimpleName());
+                    feil.getClass().getSimpleName(), feil);
             return;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
