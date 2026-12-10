@@ -1,0 +1,190 @@
+package no.nav.teamarbeidsforhold.githubapp.components;
+
+import lombok.extern.slf4j.Slf4j;
+import no.nav.teamarbeidsforhold.githubapp.components.RepoSynkronisering.Repodata;
+import no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesOverview;
+import no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesRow;
+import no.nav.teamarbeidsforhold.githubapp.worker.GithubOppdatering;
+import org.kohsuke.github.GHBranch;
+import org.kohsuke.github.GHBranchProtection;
+import org.kohsuke.github.GHException;
+import org.kohsuke.github.GHFileNotFoundException;
+import org.kohsuke.github.GHRateLimit;
+import org.kohsuke.github.GHRepository;
+import org.kohsuke.github.GitHub;
+import org.kohsuke.github.HttpException;
+import org.kohsuke.github.PagedIterable;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static no.nav.teamarbeidsforhold.githubapp.components.RepoRegelTolkning.Regelkilde;
+import static no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesOverview.StatusEnum.*;
+
+@Slf4j
+@Component
+public final class RepoRegler implements GithubOppdatering {
+    private static final Duration OPPDATERINGSINTERVALL = Duration.ofMinutes(30);
+    private static final Duration FEILINTERVALL = Duration.ofMinutes(5);
+    private final RepoRegelLagring lagring;
+    private final Optional<GithubOppdateringsKø> kø;
+    private final RepoRegelTolkning tolkning;
+    private final Clock clock;
+    private final AtomicBoolean oppdateringPågår = new AtomicBoolean();
+    private volatile Instant nesteForsøk = Instant.EPOCH;
+    private volatile boolean køFull;
+    private volatile RepoRulesOverview.ErrorEnum lagringsfeil;
+
+    public RepoRegler(final RepoRegelLagring lagring, final Optional<GithubOppdateringsKø> kø,
+                      final RepoRegelTolkning tolkning, final Clock clock) {
+        this.lagring = lagring;
+        this.kø = kø;
+        this.tolkning = tolkning;
+        this.clock = clock;
+    }
+
+    public RepoRulesOverview oversikt() {
+        final RepoRulesOverview oversikt = lagring.oversikt();
+        final Instant nå = clock.instant();
+        final boolean gammel = lagringsfeil != null || oversikt.getLastAttempt() == null
+                || oversikt.getLastAttempt().toInstant().plus(oversikt.getStatus() == FAILED
+                        ? FEILINTERVALL : OPPDATERINGSINTERVALL).isBefore(nå);
+        if (gammel && kø.isPresent() && !nå.isBefore(nesteForsøk)
+                && oppdateringPågår.compareAndSet(false, true)) {
+            nesteForsøk = nå.plus(OPPDATERINGSINTERVALL);
+            køFull = !kø.get().oppdater(this);
+            if (køFull) {
+                oppdateringPågår.set(false);
+                nesteForsøk = nå.plus(FEILINTERVALL);
+                log.warn("Repo-regler: oppdateringskøen er full");
+            }
+        }
+        if (oppdateringPågår.get()) {
+            oversikt.setStatus(UPDATING);
+        } else if (køFull) {
+            oversikt.status(FAILED).error(RepoRulesOverview.ErrorEnum.QUEUE_FULL);
+        } else if (lagringsfeil != null) {
+            oversikt.status(FAILED).error(lagringsfeil);
+        } else if (oversikt.getStatus() == PENDING && kø.isEmpty()) {
+            oversikt.status(FAILED).error(RepoRulesOverview.ErrorEnum.UPSTREAM);
+        }
+        return oversikt;
+    }
+
+    @Override
+    public void kjør(final GitHub api) {
+        final Instant forsøk = clock.instant();
+        try {
+            final List<GHRepository> repoer = avgrensetListe(api.getOrganization("navikt")
+                    .getTeamBySlug("arbeidsforhold").listRepositories(), 500);
+            final List<Repodata> metadata = repoer.stream().map(Repodata::fraGithub).toList();
+            final List<RepoRulesRow> rader = new ArrayList<>();
+            for (final GHRepository repo : repoer) {
+                if (!repo.isArchived()) {
+                    rader.add(hentRegler(api, repo));
+                }
+            }
+            lagring.lagre(forsøk, metadata, rader);
+            lagringsfeil = null;
+            køFull = false;
+            nesteForsøk = forsøk.plus(OPPDATERINGSINTERVALL);
+            log.info("Repo-regler: hentet {} repoer", rader.size());
+        } catch (final IOException | RuntimeException e) {
+            final RepoRulesOverview.ErrorEnum feil = RepoRulesOverview.ErrorEnum.fromValue(feilkategori(e));
+            nesteForsøk = forsøk.plus(FEILINTERVALL);
+            log.warn("Repo-regler: oppdatering feilet, kategori {}", feil);
+            try {
+                lagring.registrerFeil(forsøk, feil);
+                lagringsfeil = null;
+            } catch (final RuntimeException lagringFeilet) {
+                lagringsfeil = RepoRulesOverview.ErrorEnum.UPSTREAM;
+                log.error("Repo-regler: kunne ikke lagre feilstatus, kategori UPSTREAM");
+            }
+        } finally {
+            oppdateringPågår.set(false);
+        }
+    }
+
+    private RepoRulesRow hentRegler(final GitHub api, final GHRepository repo) {
+        final String navn = repo.getFullName();
+        if (navn == null || !navn.matches("navikt/[A-Za-z0-9_.-]+")) {
+            throw new IllegalArgumentException("Ugyldig teamrepo");
+        }
+        final String branchNavn = repo.getDefaultBranch();
+        Regelkilde classic = Regelkilde.ukjent();
+        Regelkilde rulesets = Regelkilde.ukjent();
+        RepoRulesRow.ErrorEnum feil = null;
+        if (branchNavn == null || branchNavn.isBlank()) {
+            return tolkning.rad(navn, null, classic, rulesets, RepoRulesRow.ErrorEnum.NOT_FOUND);
+        }
+        final GHRateLimit rateLimit = api.lastRateLimit();
+        if (rateLimit != null && !rateLimit.isExpired() && rateLimit.getRemaining() < 20) {
+            return tolkning.rad(navn, branchNavn, classic, rulesets, RepoRulesRow.ErrorEnum.RATE_LIMIT);
+        }
+        try {
+            rulesets = tolkning.rulesets(avgrensetListe(repo.listRulesForBranch(branchNavn), 300));
+        } catch (final IOException | GHException | IllegalArgumentException e) {
+            feil = RepoRulesRow.ErrorEnum.fromValue(feilkategori(e));
+        }
+        try {
+            final GHBranch branch = repo.getBranch(branchNavn);
+            if (!branch.isProtected()) {
+                classic = Regelkilde.ingen();
+            } else {
+                try {
+                    final GHBranchProtection protection = branch.getProtection();
+                    Boolean signaturkrav = null;
+                    try {
+                        signaturkrav = protection.getRequiredSignatures();
+                    } catch (final IOException e) {
+                        feil = RepoRulesRow.ErrorEnum.fromValue(feilkategori(e));
+                    }
+                    classic = tolkning.classic(protection, signaturkrav);
+                } catch (final GHFileNotFoundException e) {
+                    // permissions.admin bekrefter ikke installasjonstokenets Administration-rettighet.
+                    feil = RepoRulesRow.ErrorEnum.NOT_FOUND;
+                }
+            }
+        } catch (final IOException | GHException | IllegalArgumentException e) {
+            feil = RepoRulesRow.ErrorEnum.fromValue(feilkategori(e));
+        }
+        if (feil != null) {
+            log.warn("Repo-regler: {} har ufullstendige data, kategori {}", navn, feil);
+        }
+        return tolkning.rad(navn, branchNavn, classic, rulesets, feil);
+    }
+
+    private static <T> List<T> avgrensetListe(final PagedIterable<T> kilde, final int maksAntall) {
+        final List<T> resultat = new ArrayList<>();
+        for (final T element : kilde.withPageSize(100)) {
+            if (resultat.size() == maksAntall) {
+                throw new IllegalArgumentException("For mange resultater");
+            }
+            resultat.add(element);
+        }
+        return resultat;
+    }
+
+    private static String feilkategori(final Exception feil) {
+        final Throwable årsak = feil instanceof GHException && feil.getCause() != null ? feil.getCause() : feil;
+        if (årsak instanceof HttpException httpFeil) {
+            return switch (httpFeil.getResponseCode()) {
+                case 401, 403 -> "ACCESS";
+                case 404 -> "NOT_FOUND";
+                case 429 -> "RATE_LIMIT";
+                default -> "UPSTREAM";
+            };
+        }
+        if (årsak instanceof GHFileNotFoundException) {
+            return "NOT_FOUND";
+        }
+        return årsak instanceof IllegalArgumentException ? "INVALID_DATA" : "UPSTREAM";
+    }
+}

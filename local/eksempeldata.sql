@@ -1,8 +1,8 @@
 BEGIN;
 
-INSERT INTO repo (full_name, clone_url, last_seen) VALUES
-    ('eksempel/eksempel-api', 'https://github.com/eksempel/eksempel-api.git', TIMESTAMP '2026-01-15 12:00:00'),
-    ('eksempel/eksempel-web', 'https://github.com/eksempel/eksempel-web.git', TIMESTAMP '2026-01-15 12:00:00')
+INSERT INTO repo (id, full_name, clone_url, last_seen) VALUES
+    (1, 'eksempel/eksempel-api', 'https://github.com/eksempel/eksempel-api.git', TIMESTAMP '2026-01-15 12:00:00'),
+    (2, 'eksempel/eksempel-web', 'https://github.com/eksempel/eksempel-web.git', TIMESTAMP '2026-01-15 12:00:00')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO workload (name, workload_type, image) VALUES
@@ -10,9 +10,9 @@ INSERT INTO workload (name, workload_type, image) VALUES
     ('eksempel-web', 'Application', 'registry.example.test/eksempel-web:local')
 ON CONFLICT DO NOTHING;
 
-INSERT INTO workload_repo (workload_name, repo_full_name, last_seen) VALUES
-    ('eksempel-api', 'eksempel/eksempel-api', TIMESTAMP '2026-01-15 12:00:00'),
-    ('eksempel-web', 'eksempel/eksempel-web', TIMESTAMP '2026-01-15 12:00:00')
+INSERT INTO workload_repo (workload_name, repo_id, last_seen) VALUES
+    ('eksempel-api', 1, TIMESTAMP '2026-01-15 12:00:00'),
+    ('eksempel-web', 2, TIMESTAMP '2026-01-15 12:00:00')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO deployment (workload_name, workload_type, environment, suffix, last_seen,

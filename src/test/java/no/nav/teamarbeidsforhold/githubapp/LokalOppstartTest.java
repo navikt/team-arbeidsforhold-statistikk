@@ -110,8 +110,8 @@ class LokalOppstartTest {
 
     @Test
     void gjentatt_innlasting_beholder_egne_eksempler() throws Exception {
-        jdbc.update("INSERT INTO repo (full_name, clone_url) VALUES (?, ?)",
-                "egne/egen-side", "https://github.com/egne/egen-side.git");
+        jdbc.update("INSERT INTO repo (id, full_name, clone_url) VALUES (?, ?, ?)",
+                3L, "egne/egen-side", "https://github.com/egne/egen-side.git");
         jdbc.update("UPDATE repo SET clone_url = ? WHERE full_name = ?",
                 "https://github.com/egne/tilpasset.git", "eksempel/eksempel-api");
         lastEksempeldata();
