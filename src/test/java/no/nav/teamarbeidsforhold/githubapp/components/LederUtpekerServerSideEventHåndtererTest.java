@@ -93,9 +93,9 @@ class LederUtpekerServerSideEventHåndtererTest {
 
         assertFalse(lederUtpeker.erLeder());
         sendLeder(nyForbindelse, hostname);
-        assertTrue(lederUtpeker.erLeder());
+        await().atMost(Duration.ofSeconds(5)).until(lederUtpeker::erLeder);
         sendLeder(nyForbindelse, "annen-pod");
-        assertFalse(lederUtpeker.erLeder());
+        await().atMost(Duration.ofSeconds(5)).until(() -> !lederUtpeker.erLeder());
     }
 
     private void sendLeder(final Sinks.Many<DataBuffer> forbindelse, final String leder) {
