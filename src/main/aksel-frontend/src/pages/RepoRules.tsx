@@ -105,15 +105,13 @@ export default function RepoRules() {
                 const response = await api.getRepoRules({signal: controller.signal});
                 if (!active) return;
                 setOverview(response.data);
-                if (response.data.status === "PENDING" || response.data.status === "UPDATING") {
-                    timer = window.setTimeout(fetchOverview, 3000);
-                }
             } catch {
                 if (active) setRequestFailed(true);
             } finally {
                 if (active) {
                     setFetching(false);
                     setLoading(false);
+                    timer = window.setTimeout(fetchOverview, 60_000);
                 }
             }
         }
@@ -133,11 +131,10 @@ export default function RepoRules() {
 
     const lastSuccess = formatTime(overview?.lastSuccess);
     const lastAttempt = formatTime(overview?.lastAttempt);
-    const polling = overview?.status === "PENDING" || overview?.status === "UPDATING";
     const hasUnresolvedValues = overview?.repos.some(repository =>
         repository.values.some(value => value.status !== "KNOWN")) ?? false;
     const hasSnapshot = overview !== undefined &&
-        (overview.lastSuccess !== undefined || overview.repos.length > 0 || overview.columns.length > 0);
+        (overview.lastSuccess != null || overview.repos.length > 0 || overview.columns.length > 0);
 
     return (
         <VStack as="main" gap="space-24" padding={{xs: "space-16", md: "space-32"}} className="repo-rules">
@@ -146,13 +143,13 @@ export default function RepoRules() {
             <BodyShort>
                 Sammenlign konfigurerte krav for default branch. Tabellen viser bare regler som skiller seg mellom repoene.
             </BodyShort>
+            <Button variant="secondary" onClick={retryRequest} disabled={fetching}>Last inn på nytt</Button>
 
             {loading && !overview ? (
                 <Loader title="Henter regeloversikten"/>
             ) : requestFailed && !overview ? (
                 <VStack gap="space-16" align="start">
                     <ErrorMessage role="alert">Kunne ikke hente regeloversikten. Prøv igjen.</ErrorMessage>
-                    <Button variant="secondary" onClick={retryRequest}>Prøv igjen</Button>
                 </VStack>
             ) : overview && (
                 <>
@@ -161,11 +158,10 @@ export default function RepoRules() {
                             <ErrorMessage role="alert">
                                 Kunne ikke hente den nyeste sammenligningen. Tabellen viser sist lagrede data.
                             </ErrorMessage>
-                            <Button variant="secondary" onClick={retryRequest} disabled={fetching}>Prøv igjen</Button>
                         </VStack>
                     )}
-                    {polling && (
-                        <Loader title={overview.status === "PENDING" ? "Henter regler fra GitHub" : "Oppdaterer regler fra GitHub"}/>
+                    {overview.status === "PENDING" && (
+                        <BodyShort>Ingen regeldata er hentet.</BodyShort>
                     )}
                     {overview.status === "PARTIAL" && (
                         <BodyShort role="status">Noen regler er ukjente eller ikke sammenlignbare.</BodyShort>
@@ -185,12 +181,9 @@ export default function RepoRules() {
                                     Sist forsøkt: <time dateTime={overview.lastAttempt}>{lastAttempt}</time>
                                 </BodyShort>
                             )}
-                            {!requestFailed && (
-                                <Button variant="secondary" onClick={retryRequest} disabled={fetching}>Prøv igjen</Button>
-                            )}
                         </VStack>
                     )}
-                    {(overview.status === "READY" || overview.status === "PARTIAL" || overview.status === "UPDATING") &&
+                    {(overview.status === "READY" || overview.status === "PARTIAL") &&
                         lastSuccess && (
                         <BodyShort role="status">
                             Oppdatert <time dateTime={overview.lastSuccess}>{lastSuccess}</time>
@@ -201,14 +194,13 @@ export default function RepoRules() {
                         <BodyShort>Ingen ikke-arkiverte repoer funnet.</BodyShort>
                     ) : (
                         <>
-                            {overview.columns.length === 0 && !polling &&
-                                (overview.status !== "FAILED" || hasSnapshot) && (
-                                    <BodyShort>
-                                        {hasUnresolvedValues
-                                            ? "Ingen forskjeller er funnet blant kjente, sammenlignbare verdier. Sammenligningen er ufullstendig fordi noen verdier er ukjente eller ikke kan sammenlignes."
-                                            : "Ingen forskjeller i de sammenlignbare reglene."}
-                                    </BodyShort>
-                                )}
+                            {overview.columns.length === 0 && hasSnapshot && (
+                                <BodyShort>
+                                    {hasUnresolvedValues
+                                        ? "Ingen forskjeller er funnet blant kjente, sammenlignbare verdier. Sammenligningen er ufullstendig fordi noen verdier er ukjente eller ikke kan sammenlignes."
+                                        : "Ingen forskjeller i de sammenlignbare reglene."}
+                                </BodyShort>
+                            )}
                             {overview.repos.length > 0 && <RuleTable overview={overview}/>}
                         </>
                     )}
