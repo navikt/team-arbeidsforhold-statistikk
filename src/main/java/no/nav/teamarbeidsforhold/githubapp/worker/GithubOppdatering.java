@@ -6,4 +6,7 @@ import java.io.IOException;
 
 public interface GithubOppdatering {
     void kjør(GitHub api) throws IOException;
+
+    default void avbrutt() {
+    }
 }

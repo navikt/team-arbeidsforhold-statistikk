@@ -27,6 +27,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
+
+import static no.nav.teamarbeidsforhold.githubapp.components.GithubOppdateringsKø.Resultat.*;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
@@ -64,7 +67,7 @@ class RepoReglerTest {
                 new RepoRegelTolkning(), Clock.fixed(NÅ, ZoneOffset.UTC));
         server.start();
         api = new GitHubBuilder().withEndpoint(server.baseUrl()).withAppInstallationToken("test-token").build();
-        when(kø.oppdater(regler)).thenReturn(true);
+        when(kø.oppdater(regler)).thenReturn(KØLAGT);
         stub("/orgs/navikt", "{\"login\":\"navikt\",\"id\":1}");
         stub("/orgs/navikt/teams/arbeidsforhold",
                 "{\"id\":1,\"slug\":\"arbeidsforhold\",\"organization\":{\"login\":\"navikt\"}}");
@@ -78,7 +81,9 @@ class RepoReglerTest {
 
     @Test
     void kølegger_bare_en_oppdatering_og_returnerer_status_mens_den_venter() {
+        regler.oppdaterVedBehov();
         assertEquals(RepoRulesOverview.StatusEnum.UPDATING, regler.oversikt().getStatus());
+        regler.oppdaterVedBehov();
         assertEquals(RepoRulesOverview.StatusEnum.UPDATING, regler.oversikt().getStatus());
         verify(kø, times(1)).oppdater(regler);
         assertTrue(innhentinger.findAll().isEmpty());
@@ -105,9 +110,11 @@ class RepoReglerTest {
 
     @Test
     void viser_full_kø_som_feil_og_unngår_umiddelbar_ny_kølegging() {
-        when(kø.oppdater(regler)).thenReturn(false);
+        when(kø.oppdater(regler)).thenReturn(KØ_FULL);
 
+        regler.oppdaterVedBehov();
         assertEquals(RepoRulesOverview.ErrorEnum.QUEUE_FULL, regler.oversikt().getError());
+        regler.oppdaterVedBehov();
         assertEquals(RepoRulesOverview.StatusEnum.FAILED, regler.oversikt().getStatus());
         verify(kø, times(1)).oppdater(regler);
     }
@@ -137,6 +144,53 @@ class RepoReglerTest {
 
         assertEquals(RepoRulesOverview.StatusEnum.READY, regler.oversikt().getStatus());
         assertTrue(regler.oversikt().getRepos().isEmpty());
+    }
+
+    @Test
+    void ikke_leder_returnerer_lagrede_data_uten_køfeil_og_kan_prøve_igjen_som_leder() {
+        lagreGammelOversikt();
+        when(kø.oppdater(regler)).thenReturn(IKKE_LEDER, KØLAGT);
+
+        regler.oppdaterVedBehov();
+        final RepoRulesOverview oversikt = regler.oversikt();
+
+        assertEquals(RepoRulesOverview.StatusEnum.READY, oversikt.getStatus());
+        assertNull(oversikt.getError());
+        assertEquals(lagring.oversikt().getRepos(), oversikt.getRepos());
+        regler.oppdaterVedBehov();
+        assertEquals(RepoRulesOverview.StatusEnum.UPDATING, regler.oversikt().getStatus());
+        verify(kø, times(2)).oppdater(regler);
+    }
+
+    @Test
+    void avbrutt_kølagt_oppdatering_kan_kølegges_på_nytt() {
+        regler.oppdaterVedBehov();
+
+        regler.avbrutt();
+
+        regler.oppdaterVedBehov();
+        assertEquals(RepoRulesOverview.StatusEnum.UPDATING, regler.oversikt().getStatus());
+        verify(kø, times(2)).oppdater(regler);
+    }
+
+    @Test
+    void lesing_av_oversikten_kølegger_ikke_oppdatering_selv_om_data_mangler() {
+        assertEquals(RepoRulesOverview.StatusEnum.PENDING, regler.oversikt().getStatus());
+        assertEquals(RepoRulesOverview.StatusEnum.PENDING, regler.oversikt().getStatus());
+
+        verifyNoInteractions(kø);
+    }
+
+    @Test
+    void tapt_lederrolle_lagrer_ikke_innhentingsfeil() throws IOException {
+        lagreGammelOversikt();
+        final RepoRulesOverview før = lagring.oversikt();
+        final GitHub avbruttApi = mock(GitHub.class);
+        when(avbruttApi.getOrganization("navikt")).thenThrow(new CancellationException("Ikke leder"));
+
+        assertThrows(CancellationException.class, () -> regler.kjør(avbruttApi));
+
+        assertEquals(før, lagring.oversikt());
     }
 
     @Test

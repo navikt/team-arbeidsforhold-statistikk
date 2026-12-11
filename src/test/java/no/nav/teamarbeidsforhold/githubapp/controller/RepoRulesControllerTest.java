@@ -1,5 +1,6 @@
 package no.nav.teamarbeidsforhold.githubapp.controller;
 
+import no.nav.teamarbeidsforhold.githubapp.components.RepoRegelLagring;
 import no.nav.teamarbeidsforhold.githubapp.components.RepoRegler;
 import no.nav.teamarbeidsforhold.githubapp.config.SikkerhetsKonfigurasjon;
 import no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRuleValue;
@@ -32,6 +33,8 @@ class RepoRulesControllerTest {
     @Autowired
     private MockMvc mvc;
     @MockitoBean
+    private RepoRegelLagring lagring;
+    @MockitoBean
     private RepoRegler repoRegler;
     @MockitoBean
     private JwtDecoder jwtDecoder;
@@ -41,7 +44,7 @@ class RepoRulesControllerTest {
         mvc.perform(get("/api/repo-regler"))
                 .andExpect(status().isUnauthorized());
 
-        verifyNoInteractions(repoRegler);
+        verifyNoInteractions(lagring);
     }
 
     @Test
@@ -56,7 +59,7 @@ class RepoRulesControllerTest {
                 List.of(ruleValue));
         final RepoRulesOverview overview = new RepoRulesOverview(RepoRulesOverview.StatusEnum.PARTIAL,
                 List.of(column), List.of(row)).lastSuccess(lastSuccess);
-        when(repoRegler.oversikt()).thenReturn(overview);
+        when(lagring.oversikt()).thenReturn(overview);
 
         mvc.perform(get("/api/repo-regler").header("Authorization", "Bearer test-token"))
                 .andExpect(status().isOk())
@@ -71,6 +74,7 @@ class RepoRulesControllerTest {
                 .andExpect(jsonPath("$.repos[0].values[0].value").doesNotExist())
                 .andExpect(jsonPath("$.lastSuccess").value("2026-12-04T13:00:00Z"));
 
-        verify(repoRegler).oversikt();
+        verify(lagring).oversikt();
+        verifyNoInteractions(repoRegler);
     }
 }

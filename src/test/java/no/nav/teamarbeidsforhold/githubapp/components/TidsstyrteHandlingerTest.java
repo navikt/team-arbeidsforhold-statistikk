@@ -23,8 +23,25 @@ class TidsstyrteHandlingerTest {
     private final KritiskeSårbarheterAnalyse analyse = mock(KritiskeSårbarheterAnalyse.class);
     private final KopierNvdCveData nvd = mock(KopierNvdCveData.class);
     private final KopierNaisApiData deployment = mock(KopierNaisApiData.class);
+    private final RepoRegler repoRegler = mock(RepoRegler.class);
     private final TidsstyrteHandlinger meldinger =
-            new TidsstyrteHandlinger(lederUtpeker, slackSenderProvider, analyse, nvd, deployment);
+            new TidsstyrteHandlinger(lederUtpeker, slackSenderProvider, analyse, nvd, deployment, repoRegler);
+
+    @Test
+    void leder_oppdaterer_github_data_uten_brukertrafikk() {
+        when(lederUtpeker.erLeder()).thenReturn(true);
+
+        meldinger.oppdaterGithubData();
+
+        verify(repoRegler).oppdaterVedBehov();
+    }
+
+    @Test
+    void ikke_leder_starter_ikke_periodisk_github_oppdatering() {
+        meldinger.oppdaterGithubData();
+
+        verifyNoInteractions(repoRegler);
+    }
 
     @Test
     void ikke_leder_skal_ikke_kalle_eksterne_integrasjoner() {

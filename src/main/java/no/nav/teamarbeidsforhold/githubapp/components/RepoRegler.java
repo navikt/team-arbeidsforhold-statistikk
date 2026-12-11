@@ -23,6 +23,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static no.nav.teamarbeidsforhold.githubapp.components.RepoRegelTolkning.Regelkilde;
@@ -50,7 +51,7 @@ public final class RepoRegler implements GithubOppdatering {
         this.clock = clock;
     }
 
-    public RepoRulesOverview oversikt() {
+    public void oppdaterVedBehov() {
         final RepoRulesOverview oversikt = lagring.oversikt();
         final Instant nå = clock.instant();
         final boolean gammel = lagringsfeil != null || oversikt.getLastAttempt() == null
@@ -59,13 +60,20 @@ public final class RepoRegler implements GithubOppdatering {
         if (gammel && kø.isPresent() && !nå.isBefore(nesteForsøk)
                 && oppdateringPågår.compareAndSet(false, true)) {
             nesteForsøk = nå.plus(OPPDATERINGSINTERVALL);
-            køFull = !kø.get().oppdater(this);
-            if (køFull) {
+            final GithubOppdateringsKø.Resultat resultat = kø.get().oppdater(this);
+            køFull = resultat == GithubOppdateringsKø.Resultat.KØ_FULL;
+            if (resultat != GithubOppdateringsKø.Resultat.KØLAGT) {
                 oppdateringPågår.set(false);
-                nesteForsøk = nå.plus(FEILINTERVALL);
-                log.warn("Repo-regler: oppdateringskøen er full");
+                nesteForsøk = køFull ? nå.plus(FEILINTERVALL) : Instant.EPOCH;
+                if (køFull) {
+                    log.warn("Repo-regler: oppdateringskøen er full");
+                }
             }
         }
+    }
+
+    public RepoRulesOverview oversikt() {
+        final RepoRulesOverview oversikt = lagring.oversikt();
         if (oppdateringPågår.get()) {
             oversikt.setStatus(UPDATING);
         } else if (køFull) {
@@ -96,6 +104,8 @@ public final class RepoRegler implements GithubOppdatering {
             køFull = false;
             nesteForsøk = forsøk.plus(OPPDATERINGSINTERVALL);
             log.info("Repo-regler: hentet {} repoer", rader.size());
+        } catch (final CancellationException e) {
+            throw e;
         } catch (final IOException | RuntimeException e) {
             final RepoRulesOverview.ErrorEnum feil = RepoRulesOverview.ErrorEnum.fromValue(feilkategori(e));
             nesteForsøk = forsøk.plus(FEILINTERVALL);
@@ -110,6 +120,12 @@ public final class RepoRegler implements GithubOppdatering {
         } finally {
             oppdateringPågår.set(false);
         }
+    }
+
+    @Override
+    public void avbrutt() {
+        nesteForsøk = Instant.EPOCH;
+        oppdateringPågår.set(false);
     }
 
     private RepoRulesRow hentRegler(final GitHub api, final GHRepository repo) {
