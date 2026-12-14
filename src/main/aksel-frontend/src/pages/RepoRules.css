@@ -1,0 +1,9 @@
+.repo-rules__table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.repo-rules__table {
+    width: max-content;
+    min-width: 100%;
+}

@@ -1,5 +1,6 @@
-import {Accordion, BodyShort, ErrorMessage, List, Skeleton} from "@navikt/ds-react";
+import {Accordion, BodyShort, ErrorMessage, Link, List, Skeleton} from "@navikt/ds-react";
 import {useEffect, useState} from "react";
+import {Link as RouterLink} from "react-router-dom";
 import {RepoApi} from "../api.ts";
 import type {Repo, RepoDetails} from "../api.ts";
 import type {AxiosResponse} from "axios";
@@ -12,6 +13,10 @@ const api = new RepoApi(
         baseURL: window.location.origin,
     })
 );
+
+function RepoRulesLink() {
+    return <Link as={RouterLink} to="/repoer/regler">Sammenlign repo-regler</Link>;
+}
 
 type RepoDetailsState = {
     loading: boolean;
@@ -69,6 +74,7 @@ export default function RepoList() {
 
     if (loading) return (
         <>
+            <RepoRulesLink/>
             <Skeleton>
                 <List size={"small"}>
                     <List.Item key="1">navikt/something</List.Item>
@@ -78,10 +84,16 @@ export default function RepoList() {
             </Skeleton>
         </>
     );
-    if (error) return <ErrorMessage>{error}</ErrorMessage>;
+    if (error) return (
+        <>
+            <RepoRulesLink/>
+            <ErrorMessage>{error}</ErrorMessage>
+        </>
+    );
 
     return (
         <>
+            <RepoRulesLink/>
             <Accordion>
                 {repos.map((repo) => {
                     const expandedRepo = repoDetails[repo.name];

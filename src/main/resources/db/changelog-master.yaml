@@ -13,3 +13,5 @@ databaseChangeLog:
       file: db/changelog/006-kritiske-sårbarheter-per-deployment.yaml
   - include:
       file: db/changelog/007-støtte-for-slack-meldinger.yaml
+  - include:
+      file: db/changelog/008-repo-regler.yaml

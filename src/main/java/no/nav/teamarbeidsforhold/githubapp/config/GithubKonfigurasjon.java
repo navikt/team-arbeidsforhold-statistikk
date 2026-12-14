@@ -2,11 +2,14 @@ package no.nav.teamarbeidsforhold.githubapp.config;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.jwk.JWK;
+import no.nav.teamarbeidsforhold.githubapp.components.LederUtpeker;
+import no.nav.teamarbeidsforhold.githubapp.components.LederstyrtGithubConnector;
 import org.kohsuke.github.GitHub;
 import org.kohsuke.github.GitHubAbuseLimitHandler;
 import org.kohsuke.github.GitHubBuilder;
 import org.kohsuke.github.GitHubRateLimitHandler;
 import org.kohsuke.github.authorization.AppInstallationAuthorizationProvider;
+import org.kohsuke.github.connector.GitHubConnector;
 import org.kohsuke.github.extras.authorization.JWTTokenProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -23,8 +26,10 @@ public class GithubKonfigurasjon {
     public static final String ORG_NAVN = "navikt";
 
     @Bean
-    public GitHub github(final AppInstallationAuthorizationProvider autentiserer) throws IOException {
+    public GitHub github(final AppInstallationAuthorizationProvider autentiserer,
+                         final LederUtpeker lederUtpeker) throws IOException {
         return new GitHubBuilder()
+                .withConnector(new LederstyrtGithubConnector(lederUtpeker, GitHubConnector.DEFAULT))
                 .withAuthorizationProvider(autentiserer)
                 .withRateLimitHandler(GitHubRateLimitHandler.WAIT)
                 .withAbuseLimitHandler(GitHubAbuseLimitHandler.WAIT)

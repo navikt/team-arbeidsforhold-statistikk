@@ -13,6 +13,7 @@ import no.nav.teamarbeidsforhold.githubapp.components.KritiskeSårbarheterAnalys
 import no.nav.teamarbeidsforhold.githubapp.components.KopierNaisApiData;
 import no.nav.teamarbeidsforhold.githubapp.components.KopierNvdCveData;
 import no.nav.teamarbeidsforhold.githubapp.components.LederUtpeker;
+import no.nav.teamarbeidsforhold.githubapp.components.RepoRegler;
 import no.nav.teamarbeidsforhold.githubapp.components.SlackSender;
 import no.nav.teamarbeidsforhold.githubapp.components.TidsstyrteHandlinger;
 import no.nav.teamarbeidsforhold.githubapp.properties.SlackInnstillinger;
@@ -47,6 +48,7 @@ class SlackKonfigurasjonTest {
             .withBean(CriticalVulnerabilityNoticeRepository.class, () -> mock(CriticalVulnerabilityNoticeRepository.class))
             .withBean(KritiskeSårbarheterAnalyse.class, () -> mock(KritiskeSårbarheterAnalyse.class))
             .withBean(LederUtpeker.class, () -> mock(LederUtpeker.class))
+            .withBean(RepoRegler.class, () -> mock(RepoRegler.class))
             .withBean(KopierNvdCveData.class, () -> mock(KopierNvdCveData.class))
             .withBean(KopierNaisApiData.class, () -> mock(KopierNaisApiData.class));
 

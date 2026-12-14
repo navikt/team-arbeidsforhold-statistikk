@@ -27,6 +27,14 @@ public class TidsstyrteHandlinger {
     private final KritiskeSårbarheterAnalyse analyse;
     private final KopierNvdCveData kopierNvdCveData;
     private final KopierNaisApiData kopierNaisApiData;
+    private final RepoRegler repoRegler;
+
+    @Scheduled(fixedDelay = 1, timeUnit = TimeUnit.MINUTES)
+    public void oppdaterGithubData() {
+        if (lederUtpeker.erLeder()) {
+            repoRegler.oppdaterVedBehov();
+        }
+    }
 
     @Scheduled(cron = "0 0 5 * * *", zone = "Europe/Oslo")
     public void oppdaterSårbarheterMedVarsel() {

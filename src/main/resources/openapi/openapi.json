@@ -25,6 +25,24 @@
     }
   ],
   "paths": {
+    "/api/repo-regler": {
+      "get": {
+        "tags": ["repoRules"],
+        "operationId": "getRepoRules",
+        "responses": {
+          "200": {
+            "description": "Lagret sammenligning av regler for default branch i ikke-arkiverte teamrepoer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoRulesOverview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ingress": {
       "get": {
         "tags": [
@@ -187,6 +205,81 @@
   },
   "components": {
     "schemas": {
+      "RepoRulesOverview": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["PENDING", "UPDATING", "READY", "PARTIAL", "FAILED"]
+          },
+          "lastAttempt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSuccess": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "type": "string",
+            "enum": ["ACCESS", "NOT_FOUND", "RATE_LIMIT", "UPSTREAM", "INVALID_DATA", "QUEUE_FULL"]
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoRulesColumn"
+            }
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoRulesRow"
+            }
+          }
+        },
+        "required": ["status", "columns", "repos"]
+      },
+      "RepoRulesColumn": {
+        "type": "object",
+        "properties": {
+          "key": {"type": "string"},
+          "title": {"type": "string"}
+        },
+        "required": ["key", "title"]
+      },
+      "RepoRulesRow": {
+        "type": "object",
+        "properties": {
+          "repository": {"type": "string"},
+          "status": {
+            "type": "string",
+            "enum": ["READY", "PARTIAL", "FAILED"]
+          },
+          "error": {
+            "type": "string",
+            "enum": ["ACCESS", "NOT_FOUND", "RATE_LIMIT", "UPSTREAM", "INVALID_DATA"]
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoRuleValue"
+            }
+          }
+        },
+        "required": ["repository", "status", "values"]
+      },
+      "RepoRuleValue": {
+        "type": "object",
+        "properties": {
+          "key": {"type": "string"},
+          "status": {
+            "type": "string",
+            "enum": ["KNOWN", "UNKNOWN", "NOT_COMPARABLE"]
+          },
+          "value": {"type": "string"}
+        },
+        "required": ["key", "status"]
+      },
       "IngressOverview": {
         "type": "object",
         "properties": {

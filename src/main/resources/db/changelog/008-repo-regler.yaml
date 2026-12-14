@@ -1,0 +1,179 @@
+databaseChangeLog:
+  - changeSet:
+      id: 008
+      author: arbeidsforhold
+      changes:
+        - delete:
+            tableName: pom
+        - delete:
+            tableName: workload_repo
+        - delete:
+            tableName: repo
+        - dropForeignKeyConstraint:
+            baseTableName: pom
+            constraintName: fk_pom_repo_full_name
+        - dropForeignKeyConstraint:
+            baseTableName: workload_repo
+            constraintName: fk_workload_repo_repo
+        - dropPrimaryKey:
+            tableName: pom
+        - dropPrimaryKey:
+            tableName: workload_repo
+        - dropPrimaryKey:
+            tableName: repo
+        - dropColumn:
+            tableName: pom
+            columnName: repo_full_name
+        - dropColumn:
+            tableName: workload_repo
+            columnName: repo_full_name
+        - dropNotNullConstraint:
+            tableName: repo
+            columnName: full_name
+            columnDataType: VARCHAR(250)
+        - addColumn:
+            tableName: repo
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_repo
+              - column:
+                  name: default_branch
+                  type: VARCHAR(250)
+              - column:
+                  name: archived
+                  type: BOOLEAN
+        - sql:
+            sql: ALTER TABLE repo ADD CONSTRAINT ck_repo_id_positive CHECK (id > 0)
+        - addUniqueConstraint:
+            tableName: repo
+            columnNames: full_name
+            constraintName: uq_repo_full_name
+        - addColumn:
+            tableName: pom
+            columns:
+              - column:
+                  name: repo_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+        - addColumn:
+            tableName: workload_repo
+            columns:
+              - column:
+                  name: repo_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+        - addPrimaryKey:
+            tableName: pom
+            columnNames: repo_id, path_in_repo
+            constraintName: pk_pom
+        - addPrimaryKey:
+            tableName: workload_repo
+            columnNames: workload_name, repo_id
+            constraintName: pk_workload_repo
+        - addForeignKeyConstraint:
+            baseTableName: pom
+            baseColumnNames: repo_id
+            referencedTableName: repo
+            referencedColumnNames: id
+            onDelete: NO ACTION
+            constraintName: fk_pom_repo_id
+        - addForeignKeyConstraint:
+            baseTableName: workload_repo
+            baseColumnNames: repo_id
+            referencedTableName: repo
+            referencedColumnNames: id
+            onDelete: NO ACTION
+            constraintName: fk_workload_repo_repo
+
+        - createTable:
+            tableName: repo_rule_fetch
+            columns:
+              - column:
+                  name: id
+                  type: VARCHAR(50)
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_rule_fetch
+                    nullable: false
+              - column:
+                  name: status
+                  type: VARCHAR(20)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: error
+                  type: VARCHAR(20)
+              - column:
+                  name: last_attempt
+                  type: timestamp
+              - column:
+                  name: last_success
+                  type: timestamp
+
+        - createTable:
+            tableName: repo_rule_data
+            columns:
+              - column:
+                  name: repo_id
+                  type: BIGINT
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_rule_data
+                    nullable: false
+              - column:
+                  name: status
+                  type: VARCHAR(20)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: error
+                  type: VARCHAR(20)
+
+        - addForeignKeyConstraint:
+            baseTableName: repo_rule_data
+            baseColumnNames: repo_id
+            referencedTableName: repo
+            referencedColumnNames: id
+            onDelete: NO ACTION
+            constraintName: fk_rule_data_repo
+
+        - createTable:
+            tableName: repo_rule_value
+            columns:
+              - column:
+                  name: repo_id
+                  type: BIGINT
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_rule_value
+                    nullable: false
+              - column:
+                  name: rule_key
+                  type: VARCHAR(50)
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_rule_value
+                    nullable: false
+              - column:
+                  name: status
+                  type: VARCHAR(20)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: rule_value
+                  type: TEXT
+
+        - addForeignKeyConstraint:
+            baseTableName: repo_rule_value
+            baseColumnNames: repo_id
+            referencedTableName: repo_rule_data
+            referencedColumnNames: repo_id
+            onDelete: NO ACTION
+            constraintName: fk_rule_value_data

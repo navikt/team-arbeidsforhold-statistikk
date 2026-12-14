@@ -13,10 +13,9 @@ import lombok.Setter;
 @EqualsAndHashCode
 @Embeddable
 public class PomId {
-    @Size(max = 250)
     @NotNull
-    @Column(name = "repo_full_name", nullable = false, length = 250)
-    private String repoFullName;
+    @Column(name = "repo_id", nullable = false)
+    private Long repoId;
 
     @Size(max = 250)
     @NotNull

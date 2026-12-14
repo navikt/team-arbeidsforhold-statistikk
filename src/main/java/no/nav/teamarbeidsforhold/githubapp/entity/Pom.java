@@ -16,10 +16,10 @@ public class Pom {
     @EmbeddedId
     private PomId id;
 
-    @MapsId("repoFullName")
+    @MapsId("repoId")
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "repo_full_name", nullable = false)
-    private Repo repoFullName;
+    @JoinColumn(name = "repo_id", nullable = false)
+    private Repo repo;
 
     @JdbcTypeCode(SqlTypes.SQLXML)
     @Column(name = "contents")

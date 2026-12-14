@@ -18,10 +18,9 @@ public class WorkloadRepoId {
     @Column(name = "WORKLOAD_NAME", nullable = false, length = 250)
     private String workloadName;
 
-    @Size(max = 250)
     @NotNull
-    @Column(name = "REPO_FULL_NAME", nullable = false, length = 250)
-    private String repoFullName;
+    @Column(name = "REPO_ID", nullable = false)
+    private Long repoId;
 
 
 }

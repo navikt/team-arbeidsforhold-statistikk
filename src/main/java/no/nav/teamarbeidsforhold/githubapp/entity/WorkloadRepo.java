@@ -22,11 +22,11 @@ public class WorkloadRepo {
     @JoinColumn(name = "WORKLOAD_NAME", nullable = false)
     private Workload workloadName;
 
-    @MapsId("repoFullName")
+    @MapsId("repoId")
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @OnDelete(action = OnDeleteAction.RESTRICT)
-    @JoinColumn(name = "REPO_FULL_NAME", nullable = false)
-    private Repo repoFullName;
+    @JoinColumn(name = "REPO_ID", nullable = false)
+    private Repo repo;
 
     @Column(name = "LAST_SEEN")
     private Instant lastSeen;

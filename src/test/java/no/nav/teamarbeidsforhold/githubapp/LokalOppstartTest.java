@@ -84,6 +84,24 @@ class LokalOppstartTest {
     }
 
     @Test
+    void returnerer_tom_regeloversikt_lokalt_uten_eksterne_integrasjoner() throws Exception {
+        mvc.perform(get("/api/repo-regler"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("application/json"))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.repos").isArray())
+                .andExpect(jsonPath("$.repos").isEmpty())
+                .andExpect(jsonPath("$.columns").isArray())
+                .andExpect(jsonPath("$.columns").isEmpty())
+                .andExpect(jsonPath("$.lastAttempt").isEmpty())
+                .andExpect(jsonPath("$.lastSuccess").isEmpty());
+
+        assertTrue(kontekst.getBeansOfType(GitHub.class).isEmpty());
+        assertTrue(kontekst.getBeansOfType(GithubOppdateringsKø.class).isEmpty());
+    }
+
+    @Test
     void oppretter_ikke_eksterne_integrasjoner_eller_admin() {
         for (final Class<?> type : List.of(GitHub.class, GithubOppdateringsKø.class,
                 KopierNaisApiData.class, KopierNvdCveData.class, LederUtpekerServerSideEventHåndterer.class,
@@ -110,8 +128,8 @@ class LokalOppstartTest {
 
     @Test
     void gjentatt_innlasting_beholder_egne_eksempler() throws Exception {
-        jdbc.update("INSERT INTO repo (full_name, clone_url) VALUES (?, ?)",
-                "egne/egen-side", "https://github.com/egne/egen-side.git");
+        jdbc.update("INSERT INTO repo (id, full_name, clone_url) VALUES (?, ?, ?)",
+                3L, "egne/egen-side", "https://github.com/egne/egen-side.git");
         jdbc.update("UPDATE repo SET clone_url = ? WHERE full_name = ?",
                 "https://github.com/egne/tilpasset.git", "eksempel/eksempel-api");
         lastEksempeldata();

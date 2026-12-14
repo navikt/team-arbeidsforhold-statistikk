@@ -1,61 +1,44 @@
 package no.nav.teamarbeidsforhold.githubapp.githuboppdateringer;
 
 import lombok.extern.slf4j.Slf4j;
-import no.nav.teamarbeidsforhold.githubapp.entity.Repo;
-import no.nav.teamarbeidsforhold.githubapp.repository.RepoRepository;
+import no.nav.teamarbeidsforhold.githubapp.components.RepoSynkronisering;
+import no.nav.teamarbeidsforhold.githubapp.components.RepoSynkronisering.Repodata;
 import no.nav.teamarbeidsforhold.githubapp.worker.GithubOppdatering;
 import org.kohsuke.github.GHRepository;
 import org.kohsuke.github.GitHub;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
-import java.time.Instant;
-import java.util.*;
-import java.util.stream.Collectors;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
 
 @Slf4j
 @Component
 public final class FinnRepoer implements GithubOppdatering {
 
-    private final RepoRepository repository;
+    private final RepoSynkronisering synkronisering;
+    private final TransactionTemplate transaksjon;
+    private final Clock clock;
 
-    public FinnRepoer(final RepoRepository repository) {
-        this.repository = repository;
+    public FinnRepoer(final RepoSynkronisering synkronisering,
+                      final PlatformTransactionManager transactionManager, final Clock clock) {
+        this.synkronisering = synkronisering;
+        this.transaksjon = new TransactionTemplate(transactionManager);
+        this.transaksjon.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.clock = clock;
     }
 
     @Override
     public void kjør(final GitHub api) throws IOException {
         log.info("Spør github om repoer");
-        final Map<String, Repo> gamle = repository.findAll().stream().collect(Collectors.groupingBy(Repo::getFullName, HashMap::new, Collectors.collectingAndThen(Collectors.reducing((_, _) -> {
-            throw new IllegalArgumentException("Skal være kun ett repo per navn");
-        }), optional -> optional.orElseThrow(IllegalArgumentException::new))));
-        final Map<String, GHRepository> nye = new HashMap<>();
+        final List<Repodata> nye = new ArrayList<>();
         for (final GHRepository repo : api.getOrganization("navikt").getTeamBySlug("arbeidsforhold").listRepositories()) {
-            nye.put(repo.getFullName(), repo);
+            nye.add(Repodata.fraGithub(repo));
         }
-        final Instant nå = Instant.now();
-        gamle.forEach((navn, repo) -> {
-            if (nye.containsKey(navn)) {
-                final GHRepository nyeData = nye.get(repo.getFullName());
-                if (!Objects.equals(repo.getCloneUrl(), nyeData.getHttpTransportUrl())) {
-                    repo.setCloneUrl(nyeData.getHttpTransportUrl());
-                    repository.save(repo);
-                }
-            } else {
-                log.warn("Repo {} er slettet (eller vi har ikke lenger tilgang til det), men vi har data om det i databasen," +
-                        " og ingen funksjonalitet for å slette eller skjule data som ikke lenger er relevant.", repo.getFullName());
-            }
-        });
-        final List<Repo> lagNyeRepo = new  ArrayList<>();
-        nye.forEach((repo, gitRepo) -> {
-            if (!gamle.containsKey(repo)) {
-                final Repo nyttRepo = new Repo();
-                nyttRepo.setCloneUrl(gitRepo.getHttpTransportUrl());
-                nyttRepo.setFullName(gitRepo.getFullName());
-                nyttRepo.setLastSeen(nå);
-                lagNyeRepo.add(nyttRepo);
-            }
-        });
-        repository.saveAll(lagNyeRepo);
+        transaksjon.executeWithoutResult(_ -> synkronisering.synkroniser(nye, clock.instant()));
     }
 }

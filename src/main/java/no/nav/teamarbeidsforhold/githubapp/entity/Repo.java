@@ -16,8 +16,11 @@ import java.time.Instant;
 @Table(name = "REPO")
 public class Repo {
     @Id
+    @Column(name = "ID", nullable = false)
+    private Long id;
+
     @Size(max = 250)
-    @Column(name = "FULL_NAME", nullable = false, length = 250)
+    @Column(name = "FULL_NAME", unique = true, length = 250)
     private String fullName;
 
     @Size(max = 250)
@@ -27,5 +30,10 @@ public class Repo {
     @Column(name = "LAST_SEEN")
     private Instant lastSeen;
 
+    @Size(max = 250)
+    @Column(name = "DEFAULT_BRANCH", length = 250)
+    private String defaultBranch;
 
+    @Column(name = "ARCHIVED")
+    private Boolean archived;
 }

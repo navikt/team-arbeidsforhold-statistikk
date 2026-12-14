@@ -24,7 +24,8 @@ public class Lagring {
     }
 
     public List<Repo> alleRepoer() {
-        return repoRepository.findAll().stream().map(repoEntitet -> new Repo(repoEntitet.getFullName(), URI.create(repoEntitet.getCloneUrl()), 0, 0)).toList();
+        return repoRepository.findAll().stream().filter(repoEntitet -> repoEntitet.getFullName() != null)
+                .map(repoEntitet -> new Repo(repoEntitet.getFullName(), URI.create(repoEntitet.getCloneUrl()), 0, 0)).toList();
     }
 
     public List<Deployment> alleDeployments() {
