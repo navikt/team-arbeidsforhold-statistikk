@@ -1,5 +1,9 @@
 package no.nav.teamarbeidsforhold.githubapp.components;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import no.nav.teamarbeidsforhold.githubapp.components.RepoSynkronisering.Repodata;
 import no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesOverview;
@@ -13,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.kohsuke.github.GitHub;
 import org.kohsuke.github.GitHubBuilder;
 import org.kohsuke.github.GHRepository;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
@@ -262,6 +267,43 @@ class RepoReglerTest {
         assertTrue(rad.getValues().stream().filter(verdi -> verdi.getKey().equals("protection"))
                 .allMatch(verdi -> verdi.getStatus()
                         == no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRuleValue.StatusEnum.UNKNOWN));
+    }
+
+    @Test
+    void logger_hvilke_oppslag_som_feilet_og_skiller_innhentingsfeil_fra_ufullstendige_data() {
+        teamrepoer("[" + repo("aktiv", false, false) + "," + repo("ruleset", false, false)
+                + "," + repo("utilgjengelig", false, false) + "]");
+        ubeskyttet("aktiv");
+        ubeskyttet("ruleset");
+        stub("/repos/navikt/ruleset/rules/branches/main", "[{\"type\":\"required_signatures\",\"ruleset_id\":1}]");
+        beskyttet("utilgjengelig");
+        server.stubFor(get(urlPathEqualTo("/repos/navikt/utilgjengelig/rules/branches/main"))
+                .willReturn(aResponse().withStatus(404).withBody("{}")));
+        server.stubFor(get(urlPathEqualTo("/repos/navikt/utilgjengelig/branches/main/protection"))
+                .willReturn(aResponse().withStatus(404).withBody("{}")));
+
+        final Logger regelLogger = (Logger) LoggerFactory.getLogger(RepoRegler.class);
+        final ListAppender<ILoggingEvent> logg = new ListAppender<>();
+        logg.start();
+        regelLogger.addAppender(logg);
+        try {
+            regler.kjør(api);
+        } finally {
+            regelLogger.detachAppender(logg);
+            logg.stop();
+        }
+
+        final List<String> advarsler = logg.list.stream()
+                .filter(hendelse -> hendelse.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage)
+                .toList();
+        assertEquals(List.of(
+                "Repo-regler: Oppslag av ruleset-regler feilet for navikt/utilgjengelig (kategori NOT_FOUND, HTTP 404)",
+                "Repo-regler: Oppslag av klassisk branch-beskyttelse feilet for navikt/utilgjengelig (kategori NOT_FOUND, HTTP 404)"
+        ), advarsler);
+        assertTrue(logg.list.stream().anyMatch(hendelse -> hendelse.getLevel() == Level.INFO
+                && hendelse.getFormattedMessage().equals("Repo-regler: undersøkte 3 repoer, 1 med komplette data, "
+                        + "1 med innhentingsfeil, 1 med ufullstendige data uten innhentingsfeil")));
     }
 
     private void ubeskyttet(final String navn) {
