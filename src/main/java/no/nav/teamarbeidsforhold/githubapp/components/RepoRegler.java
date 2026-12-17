@@ -89,33 +89,41 @@ public final class RepoRegler implements GithubOppdatering {
     @Override
     public void kjør(final GitHub api) {
         final Instant forsøk = clock.instant();
+        String operasjon = "Oppslag av teamrepoer";
         try {
             final List<GHRepository> repoer = avgrensetListe(api.getOrganization("navikt")
                     .getTeamBySlug("arbeidsforhold").listRepositories(), 500);
+            operasjon = "Tolking av repometadata";
             final List<Repodata> metadata = repoer.stream().map(Repodata::fraGithub).toList();
+            operasjon = "Innhenting av reporegler";
             final List<RepoRulesRow> rader = new ArrayList<>();
             for (final GHRepository repo : repoer) {
                 if (!repo.isArchived()) {
                     rader.add(hentRegler(api, repo));
                 }
             }
+            operasjon = "Lagring av regeloversikt";
             lagring.lagre(forsøk, metadata, rader);
             lagringsfeil = null;
             køFull = false;
             nesteForsøk = forsøk.plus(OPPDATERINGSINTERVALL);
-            log.info("Repo-regler: hentet {} repoer", rader.size());
+            final long komplette = rader.stream().filter(rad -> rad.getStatus() == RepoRulesRow.StatusEnum.READY).count();
+            final long medInnhentingsfeil = rader.stream().filter(rad -> rad.getError() != null).count();
+            log.info("Repo-regler: undersøkte {} repoer, {} med komplette data, {} med innhentingsfeil, "
+                            + "{} med ufullstendige data uten innhentingsfeil",
+                    rader.size(), komplette, medInnhentingsfeil, rader.size() - komplette - medInnhentingsfeil);
         } catch (final CancellationException e) {
             throw e;
         } catch (final IOException | RuntimeException e) {
             final RepoRulesOverview.ErrorEnum feil = RepoRulesOverview.ErrorEnum.fromValue(feilkategori(e));
             nesteForsøk = forsøk.plus(FEILINTERVALL);
-            log.warn("Repo-regler: oppdatering feilet, kategori {}", feil);
+            loggFeil(operasjon, null, feil.getValue(), e);
             try {
                 lagring.registrerFeil(forsøk, feil);
                 lagringsfeil = null;
             } catch (final RuntimeException lagringFeilet) {
                 lagringsfeil = RepoRulesOverview.ErrorEnum.UPSTREAM;
-                log.error("Repo-regler: kunne ikke lagre feilstatus, kategori UPSTREAM");
+                log.error("Repo-regler: lagring av feilstatus feilet (kategori UPSTREAM). Feilstatusen er ikke lagret");
             }
         } finally {
             oppdateringPågår.set(false);
@@ -138,41 +146,39 @@ public final class RepoRegler implements GithubOppdatering {
         Regelkilde rulesets = Regelkilde.ukjent();
         RepoRulesRow.ErrorEnum feil = null;
         if (branchNavn == null || branchNavn.isBlank()) {
+            log.warn("Repo-regler: hopper over regeloppslag for {}: GitHub oppga ingen standardbranch", navn);
             return tolkning.rad(navn, null, classic, rulesets, RepoRulesRow.ErrorEnum.NOT_FOUND);
         }
         final GHRateLimit rateLimit = api.lastRateLimit();
         if (rateLimit != null && !rateLimit.isExpired() && rateLimit.getRemaining() < 20) {
+            log.warn("Repo-regler: hopper over regeloppslag for {}: færre enn 20 GitHub-kall igjen (kategori RATE_LIMIT)", navn);
             return tolkning.rad(navn, branchNavn, classic, rulesets, RepoRulesRow.ErrorEnum.RATE_LIMIT);
         }
         try {
             rulesets = tolkning.rulesets(avgrensetListe(repo.listRulesForBranch(branchNavn), 300));
         } catch (final IOException | GHException | IllegalArgumentException e) {
-            feil = RepoRulesRow.ErrorEnum.fromValue(feilkategori(e));
+            feil = registrerOppslagsfeil("Oppslag av ruleset-regler", navn, e);
         }
+        String operasjon = "Oppslag av standardbranch";
         try {
             final GHBranch branch = repo.getBranch(branchNavn);
             if (!branch.isProtected()) {
                 classic = Regelkilde.ingen();
             } else {
+                operasjon = "Oppslag av klassisk branch-beskyttelse";
+                // permissions.admin bekrefter ikke installasjonstokenets Administration-rettighet.
+                final GHBranchProtection protection = branch.getProtection();
+                Boolean signaturkrav = null;
                 try {
-                    final GHBranchProtection protection = branch.getProtection();
-                    Boolean signaturkrav = null;
-                    try {
-                        signaturkrav = protection.getRequiredSignatures();
-                    } catch (final IOException e) {
-                        feil = RepoRulesRow.ErrorEnum.fromValue(feilkategori(e));
-                    }
-                    classic = tolkning.classic(protection, signaturkrav);
-                } catch (final GHFileNotFoundException e) {
-                    // permissions.admin bekrefter ikke installasjonstokenets Administration-rettighet.
-                    feil = RepoRulesRow.ErrorEnum.NOT_FOUND;
+                    signaturkrav = protection.getRequiredSignatures();
+                } catch (final IOException e) {
+                    feil = registrerOppslagsfeil("Oppslag av signaturkrav", navn, e);
                 }
+                operasjon = "Tolking av klassisk branch-beskyttelse";
+                classic = tolkning.classic(protection, signaturkrav);
             }
         } catch (final IOException | GHException | IllegalArgumentException e) {
-            feil = RepoRulesRow.ErrorEnum.fromValue(feilkategori(e));
-        }
-        if (feil != null) {
-            log.warn("Repo-regler: {} har ufullstendige data, kategori {}", navn, feil);
+            feil = registrerOppslagsfeil(operasjon, navn, e);
         }
         return tolkning.rad(navn, branchNavn, classic, rulesets, feil);
     }
@@ -188,8 +194,33 @@ public final class RepoRegler implements GithubOppdatering {
         return resultat;
     }
 
+    private static RepoRulesRow.ErrorEnum registrerOppslagsfeil(final String operasjon, final String repo,
+                                                               final Exception feil) {
+        final String kategori = feilkategori(feil);
+        loggFeil(operasjon, repo, kategori, feil);
+        return RepoRulesRow.ErrorEnum.fromValue(kategori);
+    }
+
+    private static void loggFeil(final String operasjon, final String repo, final String kategori, final Exception feil) {
+        final Throwable årsak = githubÅrsak(feil);
+        final String httpDetalj;
+        if (årsak instanceof HttpException httpFeil && httpFeil.getResponseCode() >= 100) {
+            httpDetalj = ", HTTP " + httpFeil.getResponseCode();
+        } else if (årsak instanceof GHFileNotFoundException) {
+            httpDetalj = ", HTTP 404";
+        } else {
+            httpDetalj = "";
+        }
+        log.warn("Repo-regler: {} feilet{} (kategori {}{})",
+                operasjon, repo == null ? "" : " for " + repo, kategori, httpDetalj);
+    }
+
+    private static Throwable githubÅrsak(final Exception feil) {
+        return feil instanceof GHException && feil.getCause() != null ? feil.getCause() : feil;
+    }
+
     private static String feilkategori(final Exception feil) {
-        final Throwable årsak = feil instanceof GHException && feil.getCause() != null ? feil.getCause() : feil;
+        final Throwable årsak = githubÅrsak(feil);
         if (årsak instanceof HttpException httpFeil) {
             return switch (httpFeil.getResponseCode()) {
                 case 401, 403 -> "ACCESS";
