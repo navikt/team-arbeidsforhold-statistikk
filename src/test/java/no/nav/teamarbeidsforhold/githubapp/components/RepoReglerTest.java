@@ -237,7 +237,7 @@ class RepoReglerTest {
     }
 
     @Test
-    void protection_404_uten_bekreftet_admintilgang_blir_ukjent() {
+    void viser_ruleset_når_klassisk_beskyttelse_returnerer_404() {
         teamrepoer("[" + repo("ruleset", false, false) + "]");
         beskyttet("ruleset");
         stub("/repos/navikt/ruleset/rules/branches/main",
@@ -247,26 +247,30 @@ class RepoReglerTest {
 
         regler.kjør(api);
 
-        assertEquals(RepoRulesRow.ErrorEnum.NOT_FOUND, regler.oversikt().getRepos().getFirst().getError());
-        assertEquals(RepoRulesOverview.StatusEnum.PARTIAL, regler.oversikt().getStatus());
+        final RepoRulesRow rad = regler.oversikt().getRepos().getFirst();
+        assertNull(rad.getError());
+        assertEquals("Ruleset", rad.getValues().stream()
+                .filter(verdi -> verdi.getKey().equals("protection"))
+                .findFirst().orElseThrow().getValue());
+        server.verify(0, getRequestedFor(urlPathEqualTo("/repos/navikt/ruleset/branches/main/protection/required_signatures")));
     }
 
     @Test
-    void protection_404_med_repo_admin_bekrefter_ikke_tokenets_rettigheter() {
+    void viser_ukjent_beskyttelse_når_klassisk_oppslag_returnerer_403() {
         teamrepoer("[" + repo("ruleset", false, true) + "]");
         beskyttet("ruleset");
         stub("/repos/navikt/ruleset/rules/branches/main",
                 "[{\"type\":\"required_signatures\",\"ruleset_id\":1}]");
         server.stubFor(get(urlPathEqualTo("/repos/navikt/ruleset/branches/main/protection"))
-                .willReturn(aResponse().withStatus(404)));
+                .willReturn(aResponse().withStatus(403)));
 
         regler.kjør(api);
 
         final RepoRulesRow rad = regler.oversikt().getRepos().getFirst();
-        assertEquals(RepoRulesRow.ErrorEnum.NOT_FOUND, rad.getError());
-        assertTrue(rad.getValues().stream().filter(verdi -> verdi.getKey().equals("protection"))
-                .allMatch(verdi -> verdi.getStatus()
-                        == no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRuleValue.StatusEnum.UNKNOWN));
+        assertEquals(RepoRulesRow.ErrorEnum.ACCESS, rad.getError());
+        assertEquals(no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRuleValue.StatusEnum.UNKNOWN,
+                rad.getValues().stream().filter(verdi -> verdi.getKey().equals("protection"))
+                        .findFirst().orElseThrow().getStatus());
     }
 
     @Test
@@ -280,7 +284,7 @@ class RepoReglerTest {
         server.stubFor(get(urlPathEqualTo("/repos/navikt/utilgjengelig/rules/branches/main"))
                 .willReturn(aResponse().withStatus(404).withBody("{}")));
         server.stubFor(get(urlPathEqualTo("/repos/navikt/utilgjengelig/branches/main/protection"))
-                .willReturn(aResponse().withStatus(404).withBody("{}")));
+                .willReturn(aResponse().withStatus(403).withBody("{}")));
 
         final Logger regelLogger = (Logger) LoggerFactory.getLogger(RepoRegler.class);
         final ListAppender<ILoggingEvent> logg = new ListAppender<>();
@@ -299,7 +303,7 @@ class RepoReglerTest {
                 .toList();
         assertEquals(List.of(
                 "Repo-regler: Oppslag av ruleset-regler feilet for navikt/utilgjengelig (kategori NOT_FOUND, HTTP 404)",
-                "Repo-regler: Oppslag av klassisk branch-beskyttelse feilet for navikt/utilgjengelig (kategori NOT_FOUND, HTTP 404)"
+                "Repo-regler: Oppslag av klassisk branch-beskyttelse feilet for navikt/utilgjengelig (kategori ACCESS, HTTP 403)"
         ), advarsler);
         assertTrue(logg.list.stream().anyMatch(hendelse -> hendelse.getLevel() == Level.INFO
                 && hendelse.getFormattedMessage().equals("Repo-regler: undersøkte 3 repoer, 1 med komplette data, "
