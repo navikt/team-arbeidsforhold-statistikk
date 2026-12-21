@@ -166,8 +166,15 @@ public final class RepoRegler implements GithubOppdatering {
                 classic = Regelkilde.ingen();
             } else {
                 operasjon = "Oppslag av klassisk branch-beskyttelse";
-                // permissions.admin bekrefter ikke installasjonstokenets Administration-rettighet.
-                final GHBranchProtection protection = branch.getProtection();
+                final GHBranchProtection protection;
+                try {
+                    protection = branch.getProtection();
+                } catch (final IOException | GHException e) {
+                    if ("NOT_FOUND".equals(feilkategori(e))) {
+                        return tolkning.rad(navn, branchNavn, Regelkilde.ingen(), rulesets, feil);
+                    }
+                    throw e;
+                }
                 Boolean signaturkrav = null;
                 try {
                     signaturkrav = protection.getRequiredSignatures();
