@@ -9,4 +9,8 @@ public interface GithubOppdatering {
 
     default void avbrutt() {
     }
+
+    default void feilet() {
+        avbrutt();
+    }
 }

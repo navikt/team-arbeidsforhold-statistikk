@@ -15,3 +15,5 @@ databaseChangeLog:
       file: db/changelog/007-støtte-for-slack-meldinger.yaml
   - include:
       file: db/changelog/008-repo-regler.yaml
+  - include:
+      file: db/changelog/009-github-oppdateringsbestilling.yaml

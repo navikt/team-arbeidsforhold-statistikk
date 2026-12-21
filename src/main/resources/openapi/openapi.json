@@ -166,6 +166,61 @@
         }
       }
     },
+    "/api/admin/github-oppdateringer": {
+      "post": {
+        "tags": ["admin"],
+        "operationId": "bestillGithubOppdatering",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/BestillGithubOppdatering"}
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Ny eller aktiv GitHub-bestilling",
+            "headers": {
+              "Location": {"schema": {"type": "string", "format": "uri-reference"}}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/GithubOppdateringsbestilling"}
+              }
+            }
+          },
+          "400": {"description": "Ugyldig bestilling"},
+          "429": {
+            "description": "En bestilling ble nylig avsluttet",
+            "headers": {
+              "Retry-After": {"schema": {"type": "integer"}}
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/github-oppdateringer/{id}": {
+      "get": {
+        "tags": ["admin"],
+        "operationId": "hentGithubOppdatering",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Status for en GitHub-bestilling",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/GithubOppdateringsbestilling"}
+              }
+            }
+          },
+          "400": {"description": "Ugyldig bestillings-ID"},
+          "404": {"description": "Ukjent bestilling"}
+        }
+      }
+    },
     "/api/admin/nvdjobb": {
       "post": {
         "tags": [
@@ -205,6 +260,33 @@
   },
   "components": {
     "schemas": {
+      "GithubOppdateringstype": {
+        "type": "string",
+        "enum": ["REPOOVERSIKT"]
+      },
+      "BestillGithubOppdatering": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {"$ref": "#/components/schemas/GithubOppdateringstype"}
+        }
+      },
+      "GithubOppdateringsbestilling": {
+        "type": "object",
+        "required": ["id", "type", "status", "opprettet", "oppdatert", "antallForsok"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "type": {"$ref": "#/components/schemas/GithubOppdateringstype"},
+          "status": {"type": "string", "enum": ["PENDING", "RUNNING", "COMPLETED", "PARTIAL", "FAILED"]},
+          "opprettet": {"type": "string", "format": "date-time"},
+          "oppdatert": {"type": "string", "format": "date-time"},
+          "antallForsok": {"type": "integer", "minimum": 0},
+          "feil": {
+            "type": "string",
+            "enum": ["ACCESS", "NOT_FOUND", "RATE_LIMIT", "UPSTREAM", "INVALID_DATA", "EXPIRED", "ATTEMPTS_EXHAUSTED"]
+          }
+        }
+      },
       "RepoRulesOverview": {
         "type": "object",
         "properties": {
