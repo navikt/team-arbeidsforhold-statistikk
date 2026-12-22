@@ -20,8 +20,9 @@ class GithubOppdateringsKøTest {
     private final GitHub api = mock(GitHub.class);
     private final PlatformTransactionManager transaksjoner = mock(PlatformTransactionManager.class);
     private final AtomicReference<Runnable> arbeider = new AtomicReference<>();
+    private final GithubBestillinger bestillinger = mock(GithubBestillinger.class);
     private final GithubOppdateringsKø kø = new GithubOppdateringsKø(arbeider::set,
-            new TransactionTemplate(transaksjoner), api, lederUtpeker);
+            new TransactionTemplate(transaksjoner), api, lederUtpeker, bestillinger);
     private final GithubOppdatering oppdatering = mock(GithubOppdatering.class);
     private final CountDownLatch fullført = new CountDownLatch(1);
 
@@ -35,6 +36,7 @@ class GithubOppdateringsKøTest {
     @Test
     void leder_utfører_kølagt_oppdatering() throws Exception {
         when(lederUtpeker.erLeder()).thenReturn(true);
+        when(bestillinger.taKjørelås()).thenReturn(true);
         doAnswer(_ -> {
             fullført.countDown();
             return null;
@@ -64,6 +66,7 @@ class GithubOppdateringsKøTest {
     @Test
     void tapt_lederrolle_under_kjøring_varsler_oppdateringen_om_avbrudd() throws Exception {
         when(lederUtpeker.erLeder()).thenReturn(true);
+        when(bestillinger.taKjørelås()).thenReturn(true);
         doThrow(new CancellationException("Ikke leder")).when(oppdatering).kjør(api);
         signaliserAvbrudd();
         assertEquals(KØLAGT, kø.oppdater(oppdatering));
@@ -71,6 +74,34 @@ class GithubOppdateringsKøTest {
         kjørTilFullført();
 
         verify(oppdatering).avbrutt();
+    }
+
+    @Test
+    void tapt_lederrolle_etter_siste_github_kall_ruller_tilbake_transaksjonen() throws Exception {
+        when(lederUtpeker.erLeder()).thenReturn(true);
+        when(bestillinger.taKjørelås()).thenReturn(true);
+        doAnswer(_ -> {
+            when(lederUtpeker.erLeder()).thenReturn(false);
+            return null;
+        }).when(oppdatering).kjør(api);
+        signaliserAvbrudd();
+        assertEquals(KØLAGT, kø.oppdater(oppdatering));
+
+        kjørTilFullført();
+
+        verify(transaksjoner).rollback(any());
+        verify(transaksjoner, never()).commit(any());
+    }
+
+    @Test
+    void opptatt_kjørelås_hindrer_github_kall() throws Exception {
+        when(lederUtpeker.erLeder()).thenReturn(true);
+        signaliserAvbrudd();
+        assertEquals(KØLAGT, kø.oppdater(oppdatering));
+
+        kjørTilFullført();
+
+        verify(oppdatering, never()).kjør(any());
     }
 
     @Test

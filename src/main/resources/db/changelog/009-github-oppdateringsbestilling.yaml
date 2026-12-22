@@ -1,0 +1,35 @@
+databaseChangeLog:
+  - changeSet:
+      id: 009-tabell
+      author: arbeidsforhold
+      changes:
+        - sql:
+            sql: |
+              CREATE TABLE github_oppdateringsbestilling (
+                  id UUID PRIMARY KEY,
+                  type VARCHAR(50) NOT NULL,
+                  status VARCHAR(16) NOT NULL CHECK (status IN ('PENDING','RUNNING','COMPLETED','PARTIAL','FAILED')),
+                  opprettet TIMESTAMP WITH TIME ZONE NOT NULL,
+                  oppdatert TIMESTAMP WITH TIME ZONE NOT NULL,
+                  antall_forsøk INTEGER NOT NULL CHECK (antall_forsøk >= 0),
+                  feil VARCHAR(32)
+              )
+        - createIndex:
+            tableName: github_oppdateringsbestilling
+            indexName: ix_github_bestilling_type_opprettet
+            columns:
+              - column:
+                  name: type
+              - column:
+                  name: opprettet
+                  descending: true
+  - changeSet:
+      id: 009-aktiv-bestilling
+      author: arbeidsforhold
+      dbms: postgresql
+      changes:
+        - sql:
+            sql: |
+              CREATE UNIQUE INDEX uq_github_aktiv_bestilling
+              ON github_oppdateringsbestilling (type)
+              WHERE status IN ('PENDING','RUNNING')

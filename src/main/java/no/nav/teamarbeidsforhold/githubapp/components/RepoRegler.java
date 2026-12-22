@@ -2,6 +2,7 @@ package no.nav.teamarbeidsforhold.githubapp.components;
 
 import lombok.extern.slf4j.Slf4j;
 import no.nav.teamarbeidsforhold.githubapp.components.RepoSynkronisering.Repodata;
+import no.nav.teamarbeidsforhold.githubapp.generert.modell.GithubOppdateringsbestilling;
 import no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesOverview;
 import no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesRow;
 import no.nav.teamarbeidsforhold.githubapp.worker.GithubOppdatering;
@@ -28,6 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static no.nav.teamarbeidsforhold.githubapp.components.RepoRegelTolkning.Regelkilde;
 import static no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesOverview.StatusEnum.*;
+import static no.nav.teamarbeidsforhold.githubapp.generert.modell.GithubOppdateringstype.REPOOVERSIKT;
 
 @Slf4j
 @Component
@@ -36,6 +38,7 @@ public final class RepoRegler implements GithubOppdatering {
     private static final Duration FEILINTERVALL = Duration.ofMinutes(5);
     private final RepoRegelLagring lagring;
     private final Optional<GithubOppdateringsKø> kø;
+    private final Optional<GithubBestillinger> bestillinger;
     private final RepoRegelTolkning tolkning;
     private final Clock clock;
     private final AtomicBoolean oppdateringPågår = new AtomicBoolean();
@@ -44,20 +47,20 @@ public final class RepoRegler implements GithubOppdatering {
     private volatile RepoRulesOverview.ErrorEnum lagringsfeil;
 
     public RepoRegler(final RepoRegelLagring lagring, final Optional<GithubOppdateringsKø> kø,
-                      final RepoRegelTolkning tolkning, final Clock clock) {
+                      final Optional<GithubBestillinger> bestillinger, final RepoRegelTolkning tolkning,
+                      final Clock clock) {
         this.lagring = lagring;
         this.kø = kø;
+        this.bestillinger = bestillinger;
         this.tolkning = tolkning;
         this.clock = clock;
     }
 
     public void oppdaterVedBehov() {
-        final RepoRulesOverview oversikt = lagring.oversikt();
         final Instant nå = clock.instant();
-        final boolean gammel = lagringsfeil != null || oversikt.getLastAttempt() == null
-                || oversikt.getLastAttempt().toInstant().plus(oversikt.getStatus() == FAILED
-                        ? FEILINTERVALL : OPPDATERINGSINTERVALL).isBefore(nå);
-        if (gammel && kø.isPresent() && !nå.isBefore(nesteForsøk)
+        final boolean manuell = bestillinger
+                .map(lager -> lager.harAktivBestilling(REPOOVERSIKT)).orElse(false);
+        if (kø.isPresent() && (manuell || (!nå.isBefore(nesteForsøk) && trengerPeriodiskOppdatering(nå)))
                 && oppdateringPågår.compareAndSet(false, true)) {
             nesteForsøk = nå.plus(OPPDATERINGSINTERVALL);
             final GithubOppdateringsKø.Resultat resultat = kø.get().oppdater(this);
@@ -70,6 +73,13 @@ public final class RepoRegler implements GithubOppdatering {
                 }
             }
         }
+    }
+
+    private boolean trengerPeriodiskOppdatering(final Instant nå) {
+        final RepoRulesOverview oversikt = lagring.oversikt();
+        return lagringsfeil != null || oversikt.getLastAttempt() == null
+                || oversikt.getLastAttempt().toInstant().plus(oversikt.getStatus() == FAILED
+                ? FEILINTERVALL : OPPDATERINGSINTERVALL).isBefore(nå);
     }
 
     public RepoRulesOverview oversikt() {
@@ -88,8 +98,23 @@ public final class RepoRegler implements GithubOppdatering {
 
     @Override
     public void kjør(final GitHub api) {
+        try {
+            final Optional<GithubOppdateringsbestilling> bestilling =
+                    bestillinger.flatMap(lager -> lager.startNesteUnderKjørelås(REPOOVERSIKT));
+            if (bestilling.isPresent() || bestillinger.isEmpty() || trengerPeriodiskOppdatering(clock.instant())) {
+                oppdater(api, bestilling);
+            } else {
+                nesteForsøk = Instant.EPOCH;
+            }
+        } finally {
+            oppdateringPågår.set(false);
+        }
+    }
+
+    private void oppdater(final GitHub api, final Optional<GithubOppdateringsbestilling> bestilling) {
         final Instant forsøk = clock.instant();
         String operasjon = "Oppslag av teamrepoer";
+        boolean lagringPåbegynt = false;
         try {
             final List<GHRepository> repoer = avgrensetListe(api.getOrganization("navikt")
                     .getTeamBySlug("arbeidsforhold").listRepositories(), 500);
@@ -103,11 +128,15 @@ public final class RepoRegler implements GithubOppdatering {
                 }
             }
             operasjon = "Lagring av regeloversikt";
-            lagring.lagre(forsøk, metadata, rader);
+            lagringPåbegynt = true;
+            lagring.lagreMedKjørelås(forsøk, metadata, rader);
+            final long komplette = rader.stream().filter(rad -> rad.getStatus() == RepoRulesRow.StatusEnum.READY).count();
+            bestilling.ifPresent(jobb -> bestillinger.orElseThrow().fullfør(jobb, komplette == rader.size()
+                    ? GithubOppdateringsbestilling.StatusEnum.COMPLETED
+                    : GithubOppdateringsbestilling.StatusEnum.PARTIAL, null));
             lagringsfeil = null;
             køFull = false;
             nesteForsøk = forsøk.plus(OPPDATERINGSINTERVALL);
-            final long komplette = rader.stream().filter(rad -> rad.getStatus() == RepoRulesRow.StatusEnum.READY).count();
             final long medInnhentingsfeil = rader.stream().filter(rad -> rad.getError() != null).count();
             log.info("Repo-regler: undersøkte {} repoer, {} med komplette data, {} med innhentingsfeil, "
                             + "{} med ufullstendige data uten innhentingsfeil",
@@ -118,21 +147,36 @@ public final class RepoRegler implements GithubOppdatering {
             final RepoRulesOverview.ErrorEnum feil = RepoRulesOverview.ErrorEnum.fromValue(feilkategori(e));
             nesteForsøk = forsøk.plus(FEILINTERVALL);
             loggFeil(operasjon, null, feil.getValue(), e);
-            try {
-                lagring.registrerFeil(forsøk, feil);
-                lagringsfeil = null;
-            } catch (final RuntimeException lagringFeilet) {
-                lagringsfeil = RepoRulesOverview.ErrorEnum.UPSTREAM;
-                log.error("Repo-regler: lagring av feilstatus feilet (kategori UPSTREAM). Feilstatusen er ikke lagret");
+            if (lagringPåbegynt && e instanceof RuntimeException lagringsunntak) {
+                lagringsfeil = feil;
+                throw lagringsunntak;
             }
-        } finally {
-            oppdateringPågår.set(false);
+            if (bestilling.isPresent()) {
+                lagring.registrerFeilMedKjørelås(forsøk, feil);
+                bestillinger.orElseThrow().fullfør(bestilling.get(), GithubOppdateringsbestilling.StatusEnum.FAILED,
+                        GithubOppdateringsbestilling.FeilEnum.fromValue(feil.getValue()));
+                lagringsfeil = null;
+            } else {
+                try {
+                    lagring.registrerFeil(forsøk, feil);
+                    lagringsfeil = null;
+                } catch (final RuntimeException lagringFeilet) {
+                    lagringsfeil = RepoRulesOverview.ErrorEnum.UPSTREAM;
+                    log.error("Repo-regler: lagring av feilstatus feilet (kategori UPSTREAM). Feilstatusen er ikke lagret");
+                }
+            }
         }
     }
 
     @Override
     public void avbrutt() {
         nesteForsøk = Instant.EPOCH;
+        oppdateringPågår.set(false);
+    }
+
+    @Override
+    public void feilet() {
+        nesteForsøk = clock.instant().plus(FEILINTERVALL);
         oppdateringPågår.set(false);
     }
 

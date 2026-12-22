@@ -68,7 +68,7 @@ class RepoReglerTest {
             innhentinger.deleteAll();
             repoer.deleteAll();
         });
-        regler = new RepoRegler(lagring, Optional.of(kø),
+        regler = new RepoRegler(lagring, Optional.of(kø), Optional.empty(),
                 new RepoRegelTolkning(), Clock.fixed(NÅ, ZoneOffset.UTC));
         server.start();
         api = new GitHubBuilder().withEndpoint(server.baseUrl()).withAppInstallationToken("test-token").build();

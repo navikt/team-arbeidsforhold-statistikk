@@ -8,6 +8,7 @@ import no.nav.teamarbeidsforhold.githubapp.entity.Repo;
 import no.nav.teamarbeidsforhold.githubapp.entity.RepoRegelInnhenting;
 import no.nav.teamarbeidsforhold.githubapp.entity.WorkloadRepo;
 import no.nav.teamarbeidsforhold.githubapp.entity.WorkloadRepoId;
+import no.nav.teamarbeidsforhold.githubapp.generert.modell.GithubOppdateringsbestilling;
 import no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesColumn;
 import no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesOverview;
 import no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesRow;
@@ -35,13 +36,16 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import static no.nav.teamarbeidsforhold.githubapp.components.RepoRegelTolkning.Regelkilde.ingen;
+import static no.nav.teamarbeidsforhold.githubapp.generert.modell.GithubOppdateringstype.REPOOVERSIKT;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @DataJpaTest
@@ -180,6 +184,22 @@ class RepoRegelLagringTest {
     }
 
     @Test
+    void avbrutt_køtransaksjon_publiserer_ikke_repoer_eller_regler() {
+        lagre("navikt/aktiv", "main", FØR);
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(transaksjon -> {
+            lagring.lagreMedKjørelås(NÅ, List.of(metadata("navikt/nytt", "main", false)),
+                    List.of(rad("navikt/nytt", "main")));
+            transaksjon.setRollbackOnly();
+        });
+
+        assertFalse(repoer.existsById(repoId("navikt/nytt")));
+        assertEquals(List.of("navikt/aktiv"), lagring.oversikt().getRepos().stream()
+                .map(RepoRulesRow::getRepository).toList());
+        assertEquals(FØR, lagring.oversikt().getLastSuccess().toInstant());
+    }
+
+    @Test
     void ugyldige_eller_ufullstendige_regelrader_erstatter_ikke_lagrede_data() {
         lagre("navikt/aktiv", "main", FØR);
         final List<RepoRulesRow> tidligere = lagring.oversikt().getRepos();
@@ -200,7 +220,7 @@ class RepoRegelLagringTest {
         final List<RepoRulesRow> tidligere = lagring.oversikt().getRepos();
         final GitHub api = mock(GitHub.class);
         when(api.getOrganization("navikt")).thenThrow(new IOException("rå respons skal ikke lagres"));
-        final RepoRegler oppdatering = new RepoRegler(lagring, Optional.empty(), tolkning,
+        final RepoRegler oppdatering = new RepoRegler(lagring, Optional.empty(), Optional.empty(), tolkning,
                 Clock.fixed(NÅ, ZoneOffset.UTC));
 
         assertDoesNotThrow(() -> oppdatering.kjør(api));
@@ -213,11 +233,36 @@ class RepoRegelLagringTest {
     }
 
     @Test
+    void manuell_bestilling_overstyrer_intervallet_og_får_feilstatus_uten_å_miste_tidligere_regeldata() throws IOException {
+        lagre("navikt/aktiv", "main", NÅ);
+        final GithubBestillinger bestillinger = mock(GithubBestillinger.class);
+        final GithubOppdateringsbestilling bestilling = new GithubOppdateringsbestilling(
+                UUID.randomUUID(), REPOOVERSIKT, GithubOppdateringsbestilling.StatusEnum.RUNNING,
+                NÅ.atOffset(ZoneOffset.UTC), NÅ.atOffset(ZoneOffset.UTC), 1);
+        final GithubOppdateringsKø kø = mock(GithubOppdateringsKø.class);
+        final GitHub api = mock(GitHub.class);
+        final RepoRegler oppdatering = new RepoRegler(lagring, Optional.of(kø), Optional.of(bestillinger),
+                tolkning, Clock.fixed(NÅ, ZoneOffset.UTC));
+        when(bestillinger.harAktivBestilling(REPOOVERSIKT)).thenReturn(true);
+        when(bestillinger.startNesteUnderKjørelås(REPOOVERSIKT)).thenReturn(Optional.of(bestilling));
+        when(kø.oppdater(oppdatering)).thenReturn(GithubOppdateringsKø.Resultat.KØLAGT);
+        when(api.getOrganization("navikt")).thenThrow(new IOException("Rå GitHub-respons"));
+
+        oppdatering.oppdaterVedBehov();
+        verify(kø).oppdater(oppdatering);
+        new TransactionTemplate(transactionManager).executeWithoutResult(_ -> oppdatering.kjør(api));
+
+        verify(bestillinger).fullfør(bestilling, GithubOppdateringsbestilling.StatusEnum.FAILED,
+                GithubOppdateringsbestilling.FeilEnum.UPSTREAM);
+        assertEquals(1, lagring.oversikt().getRepos().size());
+    }
+
+    @Test
     void feil_i_statuslagring_vises_uten_å_slippe_exception_til_køen() throws IOException {
         lagre("navikt/aktiv", "main", FØR);
         final GitHub api = mock(GitHub.class);
         when(api.getOrganization("navikt")).thenThrow(new IOException("rå respons skal ikke logges"));
-        final RepoRegler oppdatering = new RepoRegler(lagring, Optional.empty(), tolkning,
+        final RepoRegler oppdatering = new RepoRegler(lagring, Optional.empty(), Optional.empty(), tolkning,
                 Clock.fixed(NÅ, ZoneOffset.UTC));
         doThrow(new DataIntegrityViolationException("SQL skal ikke logges"))
                 .when(innhentinger).save(any(RepoRegelInnhenting.class));

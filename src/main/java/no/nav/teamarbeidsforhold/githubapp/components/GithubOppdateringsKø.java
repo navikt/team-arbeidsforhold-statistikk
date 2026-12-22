@@ -9,6 +9,8 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executor;
@@ -23,13 +25,15 @@ public class GithubOppdateringsKø {
     private final TransactionTemplate transactionTemplate;
     private final GitHub api;
     private final LederUtpeker lederUtpeker;
+    private final GithubBestillinger bestillinger;
 
     public GithubOppdateringsKø(@Qualifier("github") final Executor executor, final TransactionTemplate transactionTemplate,
-                               final GitHub api, final LederUtpeker lederUtpeker) {
+                               final GitHub api, final LederUtpeker lederUtpeker, final GithubBestillinger bestillinger) {
         this.executor = executor;
         this.transactionTemplate = transactionTemplate;
         this.api = api;
         this.lederUtpeker = lederUtpeker;
+        this.bestillinger = bestillinger;
     }
 
     @PostConstruct
@@ -57,20 +61,36 @@ public class GithubOppdateringsKø {
                     oppdatering.avbrutt();
                     continue;
                 }
-                transactionTemplate.<Void>execute(_ -> {
-                    try {
-                        oppdatering.kjør(api);
-                    } catch (final CancellationException _) {
-                        log.info("Avbryter GitHub-oppdatering fordi lederrollen er tapt");
-                        oppdatering.avbrutt();
-                    } catch (final Exception e) {
-                        log.info("Oppdatering feilet", e);
-                    }
-                    return null;
-                });
+                try {
+                    transactionTemplate.executeWithoutResult(_ -> {
+                        if (!bestillinger.taKjørelås()) {
+                            oppdatering.avbrutt();
+                            return;
+                        }
+                        krevLeder();
+                        try {
+                            oppdatering.kjør(api);
+                        } catch (final IOException e) {
+                            throw new UncheckedIOException(e);
+                        }
+                        krevLeder();
+                    });
+                } catch (final CancellationException _) {
+                    log.info("Avbryter GitHub-oppdatering fordi lederrollen er tapt");
+                    oppdatering.avbrutt();
+                } catch (final RuntimeException e) {
+                    log.error("Kunne ikke fullføre GitHub-oppdateringen ({})", e.getClass().getSimpleName());
+                    oppdatering.feilet();
+                }
             }
         } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    private void krevLeder() {
+        if (!lederUtpeker.erLeder()) {
+            throw new CancellationException("GitHub-oppdatering krever bekreftet lederrolle");
         }
     }
 }

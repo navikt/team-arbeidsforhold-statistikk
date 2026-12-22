@@ -34,6 +34,7 @@ public final class RepoRegelLagring {
     private final RepoSynkronisering synkronisering;
     private final RepoRegelTolkning tolkning;
     private final TransactionTemplate skriving;
+    private final TransactionTemplate skrivingMedKjørelås;
     private final TransactionTemplate lesing;
 
     public RepoRegelLagring(final RepoRegelInnhentingRepository innhentinger,
@@ -46,6 +47,7 @@ public final class RepoRegelLagring {
         this.tolkning = tolkning;
         this.skriving = new TransactionTemplate(transactionManager);
         this.skriving.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.skrivingMedKjørelås = new TransactionTemplate(transactionManager);
         this.lesing = new TransactionTemplate(transactionManager);
         this.lesing.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.lesing.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
@@ -81,6 +83,16 @@ public final class RepoRegelLagring {
     }
 
     public void lagre(final Instant tidspunkt, final List<Repodata> repoer, final List<RepoRulesRow> rader) {
+        lagre(tidspunkt, repoer, rader, skriving);
+    }
+
+    public void lagreMedKjørelås(final Instant tidspunkt, final List<Repodata> repoer,
+                               final List<RepoRulesRow> rader) {
+        lagre(tidspunkt, repoer, rader, skrivingMedKjørelås);
+    }
+
+    private void lagre(final Instant tidspunkt, final List<Repodata> repoer, final List<RepoRulesRow> rader,
+                       final TransactionTemplate transaksjon) {
         final Set<String> forventede = new HashSet<>();
         for (final Repodata repo : repoer) {
             if (!repo.archived()) {
@@ -97,7 +109,7 @@ public final class RepoRegelLagring {
         if (!forventede.equals(mottatte)) {
             throw new IllegalArgumentException("Regeldata samsvarer ikke med teamlisten");
         }
-        skriving.executeWithoutResult(_ -> {
+        transaksjon.executeWithoutResult(_ -> {
             final Map<String, Repo> synkroniserte = synkronisering.synkroniser(repoer, tidspunkt);
             final Set<Long> aktiveIder = new HashSet<>();
             for (final String navn : mottatte) {
@@ -140,7 +152,16 @@ public final class RepoRegelLagring {
     }
 
     public void registrerFeil(final Instant tidspunkt, final RepoRulesOverview.ErrorEnum feil) {
-        skriving.executeWithoutResult(_ -> {
+        registrerFeil(tidspunkt, feil, skriving);
+    }
+
+    public void registrerFeilMedKjørelås(final Instant tidspunkt, final RepoRulesOverview.ErrorEnum feil) {
+        registrerFeil(tidspunkt, feil, skrivingMedKjørelås);
+    }
+
+    private void registrerFeil(final Instant tidspunkt, final RepoRulesOverview.ErrorEnum feil,
+                               final TransactionTemplate transaksjon) {
+        transaksjon.executeWithoutResult(_ -> {
             final RepoRegelInnhenting innhenting = innhenting();
             innhenting.setStatus(FAILED.getValue());
             innhenting.setError(feil.getValue());
