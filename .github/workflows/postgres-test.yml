@@ -1,0 +1,53 @@
+name: PostgreSQL-tester
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  postgres-test:
+    name: Test liquibase changelog med PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_DB: github_test
+          POSTGRES_PASSWORD: &testpassord ${{ format('test-{0}-{1}', github.run_id, github.run_attempt) }}
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d github_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: temurin
+          cache: maven
+      - name: Kjør PostgreSQL-testene
+        run: mvn --batch-mode -Dtest=GithubBestillingerPostgresTest test
+        env:
+          GITHUB_TEST_POSTGRES_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/github_test
+          GITHUB_TEST_POSTGRES_USER: postgres
+          GITHUB_TEST_POSTGRES_PASSWORD: *testpassord
+      - name: Sjekk at ingen PostgreSQL-tester ble hoppet over
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          rapport = Path("target/surefire-reports/TEST-no.nav.teamarbeidsforhold.githubapp.components.GithubBestillingerPostgresTest.xml")
+          if not rapport.is_file():
+              raise SystemExit("Mangler testrapport for GithubBestillingerPostgresTest.")
+          resultat = ElementTree.parse(rapport).getroot()
+          if int(resultat.attrib["tests"]) == 0 or int(resultat.attrib["skipped"]) != 0:
+              raise SystemExit("Minst én PostgreSQL-test må kjøre, og ingen kan hoppes over.")
+          PY
