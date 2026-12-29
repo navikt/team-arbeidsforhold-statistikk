@@ -28,7 +28,7 @@ public class GithubOppdateringsKø {
     private final GithubBestillinger bestillinger;
 
     public GithubOppdateringsKø(@Qualifier("github") final Executor executor, final TransactionTemplate transactionTemplate,
-                               final GitHub api, final LederUtpeker lederUtpeker, final GithubBestillinger bestillinger) {
+                                final GitHub api, final LederUtpeker lederUtpeker, final GithubBestillinger bestillinger) {
         this.executor = executor;
         this.transactionTemplate = transactionTemplate;
         this.api = api;
@@ -57,7 +57,7 @@ public class GithubOppdateringsKø {
             while (!Thread.currentThread().isInterrupted()) {
                 final GithubOppdatering oppdatering = queue.take();
                 if (!lederUtpeker.erLeder()) {
-                    log.info("Avbryter kølagt GitHub-oppdatering fordi poden ikke er leder");
+                    log.info("Avbryter kølagt GitHub-oppdatering {} fordi poden ikke er leder", oppdatering);
                     oppdatering.avbrutt();
                     continue;
                 }
@@ -67,30 +67,25 @@ public class GithubOppdateringsKø {
                             oppdatering.avbrutt();
                             return;
                         }
-                        krevLeder();
+                        if (!lederUtpeker.erLeder()) {
+                            throw new CancellationException("GitHub-oppdatering krever bekreftet lederrolle");
+                        }
                         try {
                             oppdatering.kjør(api);
                         } catch (final IOException e) {
                             throw new UncheckedIOException(e);
                         }
-                        krevLeder();
                     });
                 } catch (final CancellationException _) {
-                    log.info("Avbryter GitHub-oppdatering fordi lederrollen er tapt");
+                    log.info("Avbryter GitHub-oppdatering {} fordi lederrollen er tapt", oppdatering);
                     oppdatering.avbrutt();
                 } catch (final RuntimeException e) {
-                    log.error("Kunne ikke fullføre GitHub-oppdateringen ({})", e.getClass().getSimpleName());
+                    log.error("Kunne ikke fullføre GitHub-oppdateringen", e);
                     oppdatering.feilet();
                 }
             }
         } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
-        }
-    }
-
-    private void krevLeder() {
-        if (!lederUtpeker.erLeder()) {
-            throw new CancellationException("GitHub-oppdatering krever bekreftet lederrolle");
         }
     }
 }
