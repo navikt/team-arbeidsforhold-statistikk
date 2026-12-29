@@ -23,7 +23,7 @@ public class LokalRepoController implements RepoApi {
 
     @Override
     public ResponseEntity<List<Repo>> apiRepoGet() {
-        return ok(lagring.alleRepoer());
+        return ok(lagring.alleLokaleRepoer());
     }
 
     @Override

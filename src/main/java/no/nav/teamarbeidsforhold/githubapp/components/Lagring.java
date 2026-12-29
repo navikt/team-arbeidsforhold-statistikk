@@ -24,7 +24,15 @@ public class Lagring {
     }
 
     public List<Repo> alleRepoer() {
-        return repoRepository.findAll().stream().filter(repoEntitet -> repoEntitet.getFullName() != null)
+        return tilRepooversikt(repoRepository.finnSistSynkroniserteRepoer(RepoRegelLagring.INNHENTING_ID));
+    }
+
+    public List<Repo> alleLokaleRepoer() {
+        return tilRepooversikt(repoRepository.findAll());
+    }
+
+    private static List<Repo> tilRepooversikt(final List<no.nav.teamarbeidsforhold.githubapp.entity.Repo> repoer) {
+        return repoer.stream().filter(repoEntitet -> repoEntitet.getFullName() != null)
                 .map(repoEntitet -> new Repo(repoEntitet.getFullName(), URI.create(repoEntitet.getCloneUrl()), 0, 0)).toList();
     }
 
