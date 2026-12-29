@@ -117,7 +117,9 @@ public final class RepoRegler implements GithubOppdatering {
         boolean lagringPåbegynt = false;
         try {
             final List<GHRepository> repoer = avgrensetListe(api.getOrganization("navikt")
-                    .getTeamBySlug("arbeidsforhold").listRepositories(), 500);
+                    .getTeamBySlug("arbeidsforhold").listRepositories(), 500).stream()
+                    .filter(GHRepository::hasAdminAccess)
+                    .toList();
             operasjon = "Tolking av repometadata";
             final List<Repodata> metadata = repoer.stream().map(Repodata::fraGithub).toList();
             operasjon = "Innhenting av reporegler";

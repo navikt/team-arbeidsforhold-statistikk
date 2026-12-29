@@ -28,7 +28,7 @@ import static no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesOverv
 
 @Component
 public final class RepoRegelLagring {
-    private static final String INNHENTING_ID = "arbeidsforhold";
+    public static final String INNHENTING_ID = "arbeidsforhold";
     private final RepoRegelInnhentingRepository innhentinger;
     private final RepoRegeldataRepository regeldata;
     private final RepoSynkronisering synkronisering;

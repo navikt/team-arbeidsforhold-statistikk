@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import no.nav.teamarbeidsforhold.githubapp.components.RepoSynkronisering.Repodata;
+import no.nav.teamarbeidsforhold.githubapp.generert.modell.Repo;
 import no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesOverview;
 import no.nav.teamarbeidsforhold.githubapp.generert.modell.RepoRulesRow;
 import no.nav.teamarbeidsforhold.githubapp.repository.RepoRegelInnhentingRepository;
@@ -42,12 +43,14 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @DataJpaTest
-@Import({RepoRegelLagring.class, RepoSynkronisering.class, RepoRegelTolkning.class})
+@Import({Lagring.class, RepoRegelLagring.class, RepoSynkronisering.class, RepoRegelTolkning.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class RepoReglerTest {
     private static final Instant NÅ = Instant.parse("2026-12-04T12:00:00Z");
     @Autowired
     private RepoRegelLagring lagring;
+    @Autowired
+    private Lagring repooversikt;
     @Autowired
     private RepoRegeldataRepository regeldata;
     @Autowired
@@ -127,7 +130,7 @@ class RepoReglerTest {
     @Test
     void utelater_arkiverte_og_fjerner_repoer_som_ikke_lenger_er_i_teamlisten() {
         lagreGammelOversikt();
-        teamrepoer("[" + repo("aktiv", false, false) + "," + repo("arkiv", true, false) + "]");
+        teamrepoer("[" + repo("aktiv", false) + "," + repo("arkiv", true) + "]");
         ubeskyttet("aktiv");
 
         regler.kjør(api);
@@ -140,6 +143,28 @@ class RepoReglerTest {
         server.verify(0, getRequestedFor(urlPathMatching("/repos/navikt/arkiv/.*")));
         assertTrue(repoer.existsById(3L));
         assertTrue(repoer.findById(4L).orElseThrow().getArchived());
+    }
+
+    @Test
+    void importerer_bare_adminrepoer_og_skjuler_tidligere_importerte_gjesterepoer() {
+        lagreGammelOversikt();
+        teamrepoer("[" + repo("aktiv", false) + ","
+                + repo("gammelt", false, "{\"admin\":false,\"pull\":true}") + ","
+                + repo("skrivetilgang", false, "{\"admin\":false,\"pull\":true,\"push\":true}") + ","
+                + repo("ukjent", false, null) + "]");
+        ubeskyttet("aktiv");
+
+        regler.kjør(api);
+
+        assertEquals(RepoRulesOverview.StatusEnum.READY, regler.oversikt().getStatus());
+        assertEquals(List.of("navikt/aktiv"), regler.oversikt().getRepos().stream()
+                .map(RepoRulesRow::getRepository).toList());
+        assertEquals(List.of("navikt/aktiv"), repooversikt.alleRepoer().stream()
+                .map(Repo::getName).toList());
+        assertEquals(NÅ.minusSeconds(3600), repoer.findById(3L).orElseThrow().getLastSeen());
+        assertFalse(repoer.existsById(8L));
+        assertFalse(repoer.existsById(9L));
+        server.verify(0, getRequestedFor(urlPathMatching("/repos/navikt/(gammelt|skrivetilgang|ukjent)/.*")));
     }
 
     @Test
@@ -213,11 +238,12 @@ class RepoReglerTest {
         assertEquals(NÅ.atOffset(ZoneOffset.UTC), lagret.getLastAttempt());
         assertEquals(RepoRulesOverview.ErrorEnum.ACCESS, lagret.getError());
         assertEquals(RepoRulesOverview.StatusEnum.FAILED, regler.oversikt().getStatus());
+        assertEquals("navikt/gammelt", repooversikt.alleRepoer().getFirst().getName());
     }
 
     @Test
     void delvis_feil_blir_synlig_uten_å_påstå_at_repoet_er_ubeskyttet() {
-        teamrepoer("[" + repo("aktiv", false, false) + "," + repo("utilgjengelig", false, false) + "]");
+        teamrepoer("[" + repo("aktiv", false) + "," + repo("utilgjengelig", false) + "]");
         ubeskyttet("aktiv");
         server.stubFor(get(urlPathMatching("/repos/navikt/utilgjengelig/.*"))
                 .willReturn(aResponse().withStatus(403).withBody("privat responsinnhold")));
@@ -238,7 +264,7 @@ class RepoReglerTest {
 
     @Test
     void viser_ruleset_når_klassisk_beskyttelse_returnerer_404() {
-        teamrepoer("[" + repo("ruleset", false, false) + "]");
+        teamrepoer("[" + repo("ruleset", false) + "]");
         beskyttet("ruleset");
         stub("/repos/navikt/ruleset/rules/branches/main",
                 "[{\"type\":\"required_signatures\",\"ruleset_id\":1}]");
@@ -257,7 +283,7 @@ class RepoReglerTest {
 
     @Test
     void viser_ukjent_beskyttelse_når_klassisk_oppslag_returnerer_403() {
-        teamrepoer("[" + repo("ruleset", false, true) + "]");
+        teamrepoer("[" + repo("ruleset", false) + "]");
         beskyttet("ruleset");
         stub("/repos/navikt/ruleset/rules/branches/main",
                 "[{\"type\":\"required_signatures\",\"ruleset_id\":1}]");
@@ -275,8 +301,8 @@ class RepoReglerTest {
 
     @Test
     void logger_hvilke_oppslag_som_feilet_og_skiller_innhentingsfeil_fra_ufullstendige_data() {
-        teamrepoer("[" + repo("aktiv", false, false) + "," + repo("ruleset", false, false)
-                + "," + repo("utilgjengelig", false, false) + "]");
+        teamrepoer("[" + repo("aktiv", false) + "," + repo("ruleset", false)
+                + "," + repo("utilgjengelig", false) + "]");
         ubeskyttet("aktiv");
         ubeskyttet("ruleset");
         stub("/repos/navikt/ruleset/rules/branches/main", "[{\"type\":\"required_signatures\",\"ruleset_id\":1}]");
@@ -330,18 +356,25 @@ class RepoReglerTest {
         server.stubFor(get(urlPathEqualTo(sti)).willReturn(okJson(json)));
     }
 
-    private static String repo(final String navn, final boolean arkivert, final boolean admin) {
+    private static String repo(final String navn, final boolean arkivert) {
+        return repo(navn, arkivert, "{\"admin\":true,\"pull\":true,\"push\":true}");
+    }
+
+    private static String repo(final String navn, final boolean arkivert, final String tillatelser) {
         final long id = switch (navn) {
             case "aktiv" -> 1L;
+            case "gammelt" -> 3L;
             case "arkiv" -> 4L;
             case "utilgjengelig" -> 6L;
             case "ruleset" -> 7L;
+            case "skrivetilgang" -> 8L;
+            case "ukjent" -> 9L;
             default -> throw new IllegalArgumentException("Ukjent testrepo");
         };
         return "{\"id\":" + id + ",\"name\":\"" + navn + "\",\"full_name\":\"navikt/" + navn
                 + "\",\"clone_url\":\"https://github.com/navikt/" + navn + ".git"
                 + "\",\"default_branch\":\"main\",\"archived\":" + arkivert
-                + ",\"permissions\":{\"admin\":" + admin + "}}";
+                + (tillatelser == null ? "" : ",\"permissions\":" + tillatelser) + "}";
     }
 
     private void lagreGammelOversikt() {
