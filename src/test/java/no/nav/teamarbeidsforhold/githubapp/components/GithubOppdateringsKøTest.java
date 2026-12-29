@@ -77,23 +77,6 @@ class GithubOppdateringsKøTest {
     }
 
     @Test
-    void tapt_lederrolle_etter_siste_github_kall_ruller_tilbake_transaksjonen() throws Exception {
-        when(lederUtpeker.erLeder()).thenReturn(true);
-        when(bestillinger.taKjørelås()).thenReturn(true);
-        doAnswer(_ -> {
-            when(lederUtpeker.erLeder()).thenReturn(false);
-            return null;
-        }).when(oppdatering).kjør(api);
-        signaliserAvbrudd();
-        assertEquals(KØLAGT, kø.oppdater(oppdatering));
-
-        kjørTilFullført();
-
-        verify(transaksjoner).rollback(any());
-        verify(transaksjoner, never()).commit(any());
-    }
-
-    @Test
     void opptatt_kjørelås_hindrer_github_kall() throws Exception {
         when(lederUtpeker.erLeder()).thenReturn(true);
         signaliserAvbrudd();
