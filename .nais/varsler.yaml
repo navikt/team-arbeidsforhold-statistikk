@@ -1,0 +1,22 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: team-arbeidsforhold-statistikk
+  namespace: arbeidsforhold
+  labels:
+    team: arbeidsforhold
+spec:
+  groups:
+    - name: team-arbeidsforhold-statistikk
+      rules:
+        - alert: TeamArbeidsforholdStatistikkIngenKlarePoder
+          expr: |
+            kube_deployment_status_replicas_ready{namespace="arbeidsforhold", deployment="team-arbeidsforhold-statistikk"} == 0
+          for: 2m
+          labels:
+            namespace: arbeidsforhold
+            severity: critical
+          annotations:
+            summary: Ingen poder for team-arbeidsforhold-statistikk er klare for trafikk
+            consequence: Brukerne kan ikke bruke appen.
+            action: Sjekk readiness og om appen får kontakt med PostgreSQL.

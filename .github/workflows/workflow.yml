@@ -47,3 +47,5 @@ jobs:
       - name: Deploy new manifest to prod
         if: ${{ !steps.docker-build-push.outputs.image }}
         run: nais apply .nais/naisapp.yaml --environment prod-gcp --wait
+      - name: Deploy alerts to prod
+        run: nais apply .nais/varsler.yaml --environment prod-gcp --wait

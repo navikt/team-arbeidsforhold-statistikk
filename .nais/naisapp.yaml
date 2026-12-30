@@ -8,6 +8,24 @@ metadata:
 spec:
   leaderElection: true
   port: 8080
+  startup:
+    path: /actuator/health/liveness
+    port: 8081
+    periodSeconds: 5
+    timeout: 2
+    failureThreshold: 24
+  liveness:
+    path: /actuator/health/liveness
+    port: 8081
+    periodSeconds: 10
+    timeout: 2
+    failureThreshold: 3
+  readiness:
+    path: /actuator/health/readiness
+    port: 8081
+    periodSeconds: 10
+    timeout: 5
+    failureThreshold: 3
   replicas:
     max: 2
     min: 1
