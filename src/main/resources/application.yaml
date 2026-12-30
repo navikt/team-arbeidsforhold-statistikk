@@ -4,6 +4,8 @@ spring:
   datasource:
     url: ${READWRITE_PGJDBCURL}
     hikari:
+      connection-timeout: 1500
+      validation-timeout: 1000
       data-source-properties:
         prepareThreshold: 0
       minimum-idle: 0
@@ -20,6 +22,27 @@ spring:
         jwt:
           issuer-uri: ${AZURE_OPENID_CONFIG_ISSUER}
           audiences: ${AZURE_APP_CLIENT_ID}
+management:
+  server:
+    port: 8081
+  endpoints:
+    web:
+      exposure:
+        include: health
+      discovery:
+        enabled: false
+  health:
+    db:
+      enabled: false
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,databaseHelse
 app:
   client:
     id: ${CLIENT_ID:local-test-client}
