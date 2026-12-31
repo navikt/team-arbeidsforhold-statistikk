@@ -7,7 +7,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 
-public interface CveNvdRepository extends JpaRepository<CveNvd, String> {
+public interface CveNvdRepository extends JpaRepository<CveNvd, String>, CveNvdLagring {
     @Query("""
     select c
     from CveNvd c
